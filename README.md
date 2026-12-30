@@ -98,7 +98,7 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 - `check` computes gain and overhead from the frozen contract, then prints the verdict.
 - `extend --reason ...` is allowed only after the first INCONCLUSIVE result. It freezes that first trial's classification, so later evidence changes cannot turn it into KEEP. It may raise time or money only up to the amounts frozen at init. One extension.
 
-KEEP needs gain at least the minimum **and** overhead at most the max. Scores must sit inside the metric range. `--direction lower` means a smaller number is better.
+KEEP needs gain at least the minimum **and** overhead at most the max. Scores, gains, times, and overhead ratios are compared as exact decimals with at most 6 places; extra precision is rejected. Scores must sit inside the metric range. `--direction lower` means a smaller number is better.
 
 ## Lessons from Fetchproof
 

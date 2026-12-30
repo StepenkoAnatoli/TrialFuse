@@ -14,9 +14,11 @@ import {
   parseDate,
   fromCents,
   fromMinutes,
+  fromScaled,
   parseHourMinutes,
   parseNonNegativeNumber,
   parseNumber,
+  parseScaled,
   parseUsdCents,
   saveState,
   todayISO,
@@ -265,17 +267,22 @@ function normalizeContract(answers) {
     throw new Error('Require cost must be yes or no.');
   }
 
-  const minGain = parseNumber(answers.minGain, 'Minimum gain');
-  const tooSmallGain = parseNumber(answers.tooSmall, 'Too-small gain');
-  const maxOverhead = parseNonNegativeNumber(answers.maxOverhead, 'Max overhead');
-  const minScore = hasText(answers.minScore) ? parseNumber(answers.minScore, 'Min score') : 0;
-  const maxScore = parseNumber(answers.maxScore, 'Max score');
-  if (minGain == null || minGain <= 0) throw new Error('Minimum gain must be greater than 0.');
-  if (tooSmallGain == null || tooSmallGain < 0) throw new Error('Too-small gain must be >= 0.');
-  if (maxOverhead == null || maxOverhead <= 0) throw new Error('Max overhead must be greater than 0.');
-  if (maxScore == null) throw new Error('Max score is required.');
-  if (minScore >= maxScore) throw new Error('Min score must be less than max score.');
-  if (tooSmallGain > minGain) throw new Error('Too-small gain cannot exceed minimum gain.');
+  const minGainUnits = parseScaled(answers.minGain, 'Minimum gain');
+  const tooSmallUnits = parseScaled(answers.tooSmall, 'Too-small gain');
+  const maxOverheadUnits = parseScaled(answers.maxOverhead, 'Max overhead');
+  const minScoreUnits = hasText(answers.minScore) ? parseScaled(answers.minScore, 'Min score') : 0;
+  const maxScoreUnits = parseScaled(answers.maxScore, 'Max score');
+  if (minGainUnits == null || minGainUnits <= 0) throw new Error('Minimum gain must be greater than 0.');
+  if (tooSmallUnits == null || tooSmallUnits < 0) throw new Error('Too-small gain must be >= 0.');
+  if (maxOverheadUnits == null || maxOverheadUnits <= 0) throw new Error('Max overhead must be greater than 0.');
+  if (maxScoreUnits == null) throw new Error('Max score is required.');
+  if (minScoreUnits >= maxScoreUnits) throw new Error('Min score must be less than max score.');
+  if (tooSmallUnits > minGainUnits) throw new Error('Too-small gain cannot exceed minimum gain.');
+  const minGain = fromScaled(minGainUnits);
+  const tooSmallGain = fromScaled(tooSmallUnits);
+  const maxOverhead = fromScaled(maxOverheadUnits);
+  const minScore = fromScaled(minScoreUnits);
+  const maxScore = fromScaled(maxScoreUnits);
 
   let deadline = null;
   if (hasText(answers.deadline)) {
@@ -384,22 +391,27 @@ async function cmdResult(rest, flags, io) {
     }
 
     const contract = state.contract;
-    const baseline = parseNumber(flags.baseline, 'Baseline');
-    const withIt = parseNumber(flags.withIt, 'With-it');
-    if (baseline == null || withIt == null) {
+    const baselineUnits = parseScaled(flags.baseline, 'Baseline');
+    const withItUnits = parseScaled(flags.withIt, 'With-it');
+    if (baselineUnits == null || withItUnits == null) {
       throw new Error('result requires --baseline and --with-it, or result fail.');
     }
-    assertScore(baseline, 'Baseline', contract);
-    assertScore(withIt, 'With-it', contract);
+    const baseline = fromScaled(baselineUnits);
+    const withIt = fromScaled(withItUnits);
+    assertScore(baselineUnits, 'Baseline', contract);
+    assertScore(withItUnits, 'With-it', contract);
 
-    const baselineTime = parseNonNegativeNumber(flags.baselineTime, 'Baseline time');
-    const withItTime = parseNonNegativeNumber(flags.withItTime, 'With-it time');
-    if (baselineTime == null || withItTime == null) {
+    const baselineTimeUnits = parseScaled(flags.baselineTime, 'Baseline time');
+    const withItTimeUnits = parseScaled(flags.withItTime, 'With-it time');
+    if (baselineTimeUnits == null || withItTimeUnits == null) {
       throw new Error('result requires a complete --baseline-time and --with-it-time pair.');
     }
-    if (baselineTime <= 0) {
+    if (baselineTimeUnits <= 0) {
       throw new Error('Baseline time must be greater than 0 so the overhead ratio is defined.');
     }
+    if (withItTimeUnits < 0) throw new Error('With-it time must be a number >= 0.');
+    const baselineTime = fromScaled(baselineTimeUnits);
+    const withItTime = fromScaled(withItTimeUnits);
 
     const baselineUsd = flags.baselineUsd === undefined ? null : fromCents(parseUsdCents(flags.baselineUsd, 'Baseline USD'));
     const withItUsd = flags.withItUsd === undefined ? null : fromCents(parseUsdCents(flags.withItUsd, 'With-it USD'));
@@ -431,14 +443,16 @@ async function cmdResult(rest, flags, io) {
     state.results.push(entry);
     await persistDecision(state, io);
     await saveState(state, io.cwd);
-    const gain = contract.direction === 'lower' ? baseline - withIt : withIt - baseline;
-    io.stdout.write(`Recorded result: baseline ${baseline}, with-it ${withIt}, gain ${gain}, used ${entry.used}.\n`);
+    const gainUnits = contract.direction === 'lower' ? baselineUnits - withItUnits : withItUnits - baselineUnits;
+    io.stdout.write(`Recorded result: baseline ${baseline}, with-it ${withIt}, gain ${fromScaled(gainUnits)}, used ${entry.used}.\n`);
     return 0;
   });
 }
 
-function assertScore(value, label, contract) {
-  if (value < contract.minScore || value > contract.maxScore) {
+function assertScore(valueUnits, label, contract) {
+  const minUnits = parseScaled(contract.minScore, 'Min score');
+  const maxUnits = parseScaled(contract.maxScore, 'Max score');
+  if (valueUnits < minUnits || valueUnits > maxUnits) {
     throw new Error(`${label} must be between ${contract.minScore} and ${contract.maxScore}.`);
   }
 }

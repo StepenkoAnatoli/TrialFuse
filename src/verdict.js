@@ -3,14 +3,19 @@ import { resolve } from 'node:path';
 import {
   centsFromStored,
   daysBetween,
+  DECIMAL_PLACES,
   effectiveBudget,
   fromCents,
   fromMinutes,
+  fromScaled,
   hashBytes,
   minutesFromStored,
+  scaledFromStored,
   todayISO,
   totals,
 } from './store.js';
+
+const SCALE = 10 ** DECIMAL_PLACES;
 
 export function budgetSummary(state, now = new Date()) {
   const spent = totals(state.spend);
@@ -76,9 +81,9 @@ function growthPart(label, from, to, prefix) {
 
 export function gainOf(result, contract) {
   if (result.baseline == null || result.withIt == null) return null;
-  return contract.direction === 'lower'
-    ? result.baseline - result.withIt
-    : result.withIt - result.baseline;
+  const baseline = scaledFromStored(result.baseline, 'baseline');
+  const withIt = scaledFromStored(result.withIt, 'withIt');
+  return contract.direction === 'lower' ? baseline - withIt : withIt - baseline;
 }
 
 export function overheadOf(result) {
@@ -96,10 +101,44 @@ function ratio(withIt, baseline) {
   return withIt / baseline;
 }
 
-export function classifyScore(gain, overhead, contract) {
-  if (gain == null || overhead == null) return 'INCONCLUSIVE';
-  if (gain >= contract.minGain && overhead <= contract.maxOverhead) return 'KEEP';
-  if (gain <= contract.tooSmallGain && overhead > contract.maxOverhead) return 'DROP';
+function ratioVsMax(withItUnits, baselineUnits, maxUnits) {
+  if (baselineUnits === 0) return withItUnits === 0 ? 'lte' : 'gt';
+  const left = BigInt(withItUnits) * BigInt(SCALE);
+  const right = BigInt(baselineUnits) * BigInt(maxUnits);
+  if (left > right) return 'gt';
+  if (left === right) return 'eq';
+  return 'lt';
+}
+
+export function overheadFlags(result, contract) {
+  const maxUnits = scaledFromStored(contract.maxOverhead, 'maxOverhead');
+  const time = ratioVsMax(
+    scaledFromStored(result.withItTime, 'withItTime'),
+    scaledFromStored(result.baselineTime, 'baselineTime'),
+    maxUnits,
+  );
+  let worst = time;
+  if (result.baselineUsd != null && result.withItUsd != null) {
+    const cost = ratioVsMax(
+      centsFromStored(result.withItUsd, 'withItUsd'),
+      centsFromStored(result.baselineUsd, 'baselineUsd'),
+      maxUnits,
+    );
+    if (cost === 'gt' || (cost === 'eq' && worst !== 'gt')) worst = cost;
+  }
+  return {
+    lteMax: worst !== 'gt',
+    gtMax: worst === 'gt',
+    display: overheadOf(result),
+  };
+}
+
+export function classifyScore(gainUnits, overhead, contract) {
+  if (gainUnits == null || overhead == null) return 'INCONCLUSIVE';
+  const minGain = scaledFromStored(contract.minGain, 'minGain');
+  const tooSmall = scaledFromStored(contract.tooSmallGain, 'tooSmallGain');
+  if (gainUnits >= minGain && overhead.lteMax) return 'KEEP';
+  if (gainUnits <= tooSmall && overhead.gtMax) return 'DROP';
   return 'INCONCLUSIVE';
 }
 
@@ -139,10 +178,11 @@ export async function evidenceStatus(result, cwd = process.cwd()) {
 
 export function ceilingWarning(result, contract) {
   if (result?.baseline == null) return null;
+  const baseline = scaledFromStored(result.baseline, 'baseline');
   const headroom = contract.direction === 'lower'
-    ? result.baseline - contract.minScore
-    : contract.maxScore - result.baseline;
-  if (headroom < contract.minGain) return 'test too easy to show a gain';
+    ? baseline - scaledFromStored(contract.minScore, 'minScore')
+    : scaledFromStored(contract.maxScore, 'maxScore') - baseline;
+  if (headroom < scaledFromStored(contract.minGain, 'minGain')) return 'test too easy to show a gain';
   return null;
 }
 
@@ -157,7 +197,7 @@ async function trialVerdict(result, state, { now, cwd }) {
 
   const evidence = result.evidence ? await evidenceStatus(result, cwd) : { ok: true };
   const gain = gainOf(result, contract);
-  const overhead = overheadOf(result);
+  const overhead = overheadFlags(result, contract);
   let verdict = classifyScore(gain, overhead, contract);
   if (!evidence.ok && verdict === 'KEEP') verdict = 'INCONCLUSIVE';
 
@@ -179,7 +219,7 @@ async function trialVerdict(result, state, { now, cwd }) {
     }
     return {
       verdict: 'KEEP',
-      reason: `Gain ${formatGain(gain)} ${contract.metric} >= ${contract.minGain} and overhead ${formatOverhead(overhead)} <= ${contract.maxOverhead}x.`,
+      reason: `Gain ${formatGain(fromScaled(gain))} ${contract.metric} >= ${contract.minGain} and overhead ${formatOverhead(overhead.display)} <= ${contract.maxOverhead}x.`,
       gain,
       overhead,
       evidence,
@@ -189,7 +229,7 @@ async function trialVerdict(result, state, { now, cwd }) {
   if (verdict === 'DROP') {
     return {
       verdict: 'DROP',
-      reason: `Gain ${formatGain(gain)} ${contract.metric} <= ${contract.tooSmallGain} and overhead ${formatOverhead(overhead)} > ${contract.maxOverhead}x.`,
+      reason: `Gain ${formatGain(fromScaled(gain))} ${contract.metric} <= ${contract.tooSmallGain} and overhead ${formatOverhead(overhead.display)} > ${contract.maxOverhead}x.`,
       gain,
       overhead,
       evidence,
@@ -198,7 +238,7 @@ async function trialVerdict(result, state, { now, cwd }) {
 
   const why = !evidence.ok
     ? 'Evidence is missing or changed, so KEEP cannot be proved.'
-    : `Gain ${formatGain(gain)} ${contract.metric}, overhead ${formatOverhead(overhead)}. In between KEEP and DROP.`;
+    : `Gain ${formatGain(fromScaled(gain))} ${contract.metric}, overhead ${formatOverhead(overhead.display)}. In between KEEP and DROP.`;
   return { verdict: 'INCONCLUSIVE', reason: why, gain, overhead, evidence };
 }
 

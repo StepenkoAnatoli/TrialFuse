@@ -29,6 +29,8 @@ export const CONTRACT_KEYS = [
 ];
 
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+export const DECIMAL_PLACES = 6;
+const DECIMAL_SCALE = 10 ** DECIMAL_PLACES;
 
 export function filePath(cwd = process.cwd()) {
   return resolve(cwd, FILE_NAME);
@@ -68,6 +70,38 @@ function parseDecimalUnits(text, scale, label, unitName) {
   }
   const padded = frac.padEnd(scale, '0');
   return Number(whole) * (10 ** scale) + Number(padded || '0');
+}
+
+export function parseScaled(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (value === true || value === false) throw new Error(`${label} needs a numeric value.`);
+  const text = String(value).trim();
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
+    throw new Error(`${label} must be a finite decimal.`);
+  }
+  const negative = text.startsWith('-');
+  const raw = negative ? text.slice(1) : text;
+  const [whole, frac = ''] = raw.split('.');
+  if (frac.length > DECIMAL_PLACES) {
+    throw new Error(`${label} supports at most ${DECIMAL_PLACES} decimal places.`);
+  }
+  const units = Number(whole) * DECIMAL_SCALE + Number(frac.padEnd(DECIMAL_PLACES, '0') || '0');
+  return negative ? -units : units;
+}
+
+export function scaledFromStored(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+  try {
+    return parseScaled(decimalText(value), label);
+  } catch {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+}
+
+export function fromScaled(units) {
+  return units / DECIMAL_SCALE;
 }
 
 export function parseUsdCents(value, label) {
@@ -304,12 +338,17 @@ export function validateState(state) {
   if (typeof c.requireCost !== 'boolean') {
     throw new Error(`${FILE_NAME} has invalid contract.requireCost.`);
   }
-  assertFiniteNumber(c.minGain, 'contract.minGain');
-  assertFiniteNumber(c.tooSmallGain, 'contract.tooSmallGain', { min: 0 });
-  assertFiniteNumber(c.maxOverhead, 'contract.maxOverhead');
-  if (c.maxOverhead <= 0) throw new Error(`${FILE_NAME} has invalid contract.maxOverhead.`);
-  assertFiniteNumber(c.minScore, 'contract.minScore');
-  assertFiniteNumber(c.maxScore, 'contract.maxScore');
+  scaledFromStored(c.minGain, 'contract.minGain');
+  scaledFromStored(c.tooSmallGain, 'contract.tooSmallGain');
+  if (scaledFromStored(c.tooSmallGain, 'contract.tooSmallGain') < 0) {
+    throw new Error(`${FILE_NAME} has invalid contract.tooSmallGain.`);
+  }
+  scaledFromStored(c.maxOverhead, 'contract.maxOverhead');
+  if (scaledFromStored(c.maxOverhead, 'contract.maxOverhead') <= 0) {
+    throw new Error(`${FILE_NAME} has invalid contract.maxOverhead.`);
+  }
+  scaledFromStored(c.minScore, 'contract.minScore');
+  scaledFromStored(c.maxScore, 'contract.maxScore');
   if (c.minScore >= c.maxScore) throw new Error(`${FILE_NAME} has invalid score range.`);
   if (c.deadline != null && parseDate(c.deadline) == null) {
     throw new Error(`${FILE_NAME} has invalid contract.deadline.`);
@@ -351,10 +390,13 @@ export function validateState(state) {
       throw new Error(`${FILE_NAME} results[${i}] aggregation receipt does not match the frozen contract.`);
     }
     if (entry.outcome === 'scored') {
-      assertFiniteNumber(entry.baseline, `results[${i}].baseline`);
-      assertFiniteNumber(entry.withIt, `results[${i}].withIt`);
-      assertFiniteNumber(entry.baselineTime, `results[${i}].baselineTime`);
-      assertFiniteNumber(entry.withItTime, `results[${i}].withItTime`, { min: 0 });
+      scaledFromStored(entry.baseline, `results[${i}].baseline`);
+      scaledFromStored(entry.withIt, `results[${i}].withIt`);
+      scaledFromStored(entry.baselineTime, `results[${i}].baselineTime`);
+      scaledFromStored(entry.withItTime, `results[${i}].withItTime`);
+      if (scaledFromStored(entry.withItTime, `results[${i}].withItTime`) < 0) {
+        throw new Error(`${FILE_NAME} results[${i}].withItTime is invalid.`);
+      }
       if (entry.baselineTime <= 0) throw new Error(`${FILE_NAME} results[${i}] has an undefined time ratio.`);
       if (entry.baseline < c.minScore || entry.baseline > c.maxScore || entry.withIt < c.minScore || entry.withIt > c.maxScore) {
         throw new Error(`${FILE_NAME} results[${i}] score is out of range.`);

@@ -698,4 +698,50 @@ describe('killswitch', () => {
     assert.match(live.stderr, /Could not lock/);
     assert.doesNotMatch(live.stderr, /Recovered stale/);
   });
+
+  it('DROPs when 0.8-0.7 equals the too-small threshold of 0.1 at 2x overhead', () => {
+    const init = INIT.flatMap((value, index, all) => {
+      if (all[index - 1] === '--min-gain') return ['0.2'];
+      if (all[index - 1] === '--too-small') return ['0.1'];
+      if (all[index - 1] === '--max-score') return ['1'];
+      return [value];
+    });
+    assert.equal(run(cwd, init).status, 0);
+    assert.equal(run(cwd, [
+      'result',
+      '--baseline', '0.7',
+      '--with-it', '0.8',
+      '--baseline-time', '10',
+      '--with-it-time', '20',
+      '--used', 'yes',
+      '--note', 'float trap',
+    ]).status, 0);
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /^DROP$/m);
+    const extend = run(cwd, ['extend', '--reason', 'should not be allowed', '--hours', '1']);
+    assert.equal(extend.status, 4);
+  });
+
+  it('treats a gain exactly at the too-small threshold as DROP when overhead exceeds the max', () => {
+    const init = INIT.flatMap((value, index, all) => {
+      if (all[index - 1] === '--min-gain') return ['0.2'];
+      if (all[index - 1] === '--too-small') return ['0.1'];
+      if (all[index - 1] === '--max-score') return ['1'];
+      return [value];
+    });
+    assert.equal(run(cwd, init).status, 0);
+    assert.equal(run(cwd, [
+      'result',
+      '--baseline', '0.5',
+      '--with-it', '0.6',
+      '--baseline-time', '10',
+      '--with-it-time', '20',
+      '--used', 'yes',
+      '--note', 'exact threshold',
+    ]).status, 0);
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stdout, /^DROP$/m);
+  });
 });
