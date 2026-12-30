@@ -1,4 +1,4 @@
-# Six bounded Blood contribution decisions (December 30, 2026)
+# Eight bounded Blood contribution decisions (December 30–31, 2026)
 
 This is a small real-use case study of Killswitch v2, not a benchmark against a
 manual workflow. The goal was to produce useful evidence for the
@@ -10,7 +10,7 @@ of the evidence was required before a public comment.
 The property-replay contract used the merged [PR #2](https://github.com/StepenkoAnatoli/killswitch/pull/2) commit `1e30d53ab07ef3c6975273f1065157b21caaebec`.
 The CSV and TOML value-edit contracts used the merged [PR #3](https://github.com/StepenkoAnatoli/killswitch/pull/3)
 commit `7bfd8e7f3a5ae7c5ae4eb736265ad1944867b723`.
-The last three used the merged [PR #4](https://github.com/StepenkoAnatoli/killswitch/pull/4)
+The last five used the merged [PR #4](https://github.com/StepenkoAnatoli/killswitch/pull/4)
 commit `c76b5c2c7e82bc3a8941022407deca7446396fcf`. All tests were local against
 Blood v0.0.28 on Linux, with a verified release archive and pinned packages
 where needed. No paid external services.
@@ -23,13 +23,15 @@ where needed. No paid external services.
 | TOML table deletion | 15m | 3m 31s | VALID / KEEP | Existing older report reproduced on current Linux release, both CLI and library: [upstream comment](https://github.com/anomalyco/blood/issues/11456#issuecomment-8234712956). |
 | Package dependency no-op | 15m | 1m 34s | VALID / KEEP | Both comment loss and false test-dependency advice reproduced in independent fresh manifests: [upstream comment](https://github.com/anomalyco/blood/issues/9757#issuecomment-8235017617). |
 | bgrep multiline context | 15m | 1m 48s | VALID / KEEP | Both original mismatches reproduced against ripgrep, simple-pattern control worked: [upstream comment](https://github.com/anomalyco/blood/issues/12388#issuecomment-8235026107). |
+| bcsv statistics output dialect | 15m | 1m 20s | VALID / KEEP | Both TSV and custom delimiter statistics emitted commas; matching downstream selection failed, default CSV control worked. Repeated twice on bcsv 0.1.3: [upstream comment](https://github.com/anomalyco/blood/issues/11452#issuecomment-8236181360). |
+| bgrep Unicode smart-case | 15m | 53s | VALID / KEEP | Uppercase Unicode literal produced false match; ripgrep 15.2.0 and explicit case-sensitive controls behaved as expected. Repeated twice on bgrep 0.1.9: [upstream comment](https://github.com/anomalyco/blood/issues/11515#issuecomment-8236189071). |
 
-**Totals:** 3 KEEP, 2 DROP, 1 PARK. About 13m 03s measured wall elapsed
-(including setup and concurrent administration); 24 minutes conservatively
-logged. $0 paid. No additional rounds, new issue duplicates, or automatic
-external posts. The last three reports were posted individually on existing
-issues only after owner approval. The other three investigations stopped
-without a public report.
+**Totals:** 5 KEEP, 2 DROP, 1 PARK. About 15m 16s summed recorded
+per-trial elapsed time (including setup; some trials overlapped), not
+end-to-end wall time; 30 minutes conservatively logged. $0 paid. No
+extensions, duplicate new issues, or automatic external posts. Five reports
+were posted individually on existing issues only after owner approval.
+The other three investigations stopped without a public report.
 
 ## What we learned
 
@@ -49,7 +51,7 @@ without a public report.
   useful improvement; keep existing decimal-hour compatibility and exact
   storage. PR #5 is a separate implementation/review of that and other
   reported real-use friction.
-- **What this does not establish.** These six small investigations had no
+- **What this does not establish.** These eight small investigations had no
   paired manual-control arm, no independently stated counterfactual
   investment, and no isolated measurement of CLI administrative overhead.
   They demonstrate that recorded stopping conditions can be applied in
