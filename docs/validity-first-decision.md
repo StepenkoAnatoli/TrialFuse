@@ -39,7 +39,7 @@ Use the cheapest representative calibration/control test first. Its job is to es
 - A correct baseline, comparable inputs/environments, a working measurement and credible positive/negative controls.
 - Sufficient headroom to show the predeclared improvement (for a bounded score, maxScore − baseline for higher-is-better; baseline − minScore for lower-is-better). A metric with insufficient headroom cannot establish lack of effectiveness. Use a harder representative task or another predeclared metric, not easier tasks or a moved threshold.
 - Confirm that the proposed tool was actually used, where use is necessary to test efficacy. Adoption is a separate measurable hypothesis: a valid real-world adoption failure can itself justify DROP if that was the frozen question/condition.
-- A plausible chance to observe the primary effect. Rare-failure tools need representative exposure, not merely many trivially safe tasks. Synthetic controls prove that a mechanism works, not how often it matters.
+- A plausible chance to observe the primary effect. Rare-failure tools need representative exposure, not merely many trivially safe tasks. Synthetic controls prove that a mechanism works, not how often it matters. Freeze what qualifies as an eligible opportunity, the minimum completed exposure, and how blocked or incomplete attempts count. Report assigned and completed exposure separately. For a rare-event tool, zero catches below the frozen minimum is insufficient evidence for an efficacy DROP; when the allowance is exhausted, PARK unless another independently verified hard stop applies. A simple integer count and an explicit eligibility rule suffice; no new statistical engine is required.
 - Check complete denominators and required retained evidence. Missing inputs, measurement faults, uncomparable arms, invalid scoring, or lost required evidence are not a failed hypothesis.
 
 Calibrations consume logged budget. They are not scored replications and cannot turn into cherry-picked results. If calibration fails, stop the planned efficacy test until the named problem is resolved within the frozen allowance; otherwise PARK. If the primary question is adoption or a predeclared safety/operational failure, evaluate that question on its own valid evidence.
@@ -109,6 +109,7 @@ Extend the existing zero-dependency CLI; do not build a project manager or bench
 | Valid negative condition met | DROP, final |
 | Ceilinged baseline plus expensive tool in efficacy test | INVALID trial; no efficacy DROP; bounded follow-up or PARK |
 | Huge apparent win but required evidence missing / incomparable arms | INVALID, never KEEP |
+| Rare-event tool: zero catches, but only 19 of 20 required eligible exposure units completed (one blocked before the intervention could act) | Below frozen minimum; report 19 completed of 20 assigned, bounded follow-up if permitted or PARK, never efficacy DROP solely for zero catches |
 | Non-use in efficacy test vs valid predeclared non-adoption criterion | INVALID efficacy trial vs DROP for adoption, respectively |
 | No evidence before deadline or hours/money exhausted | PARK, no further spending; late win cannot KEEP |
 | First valid result between bars, eligible follow-up valid and winning | KEEP; first trial and extension receipt preserved |
