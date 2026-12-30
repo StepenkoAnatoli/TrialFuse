@@ -293,10 +293,25 @@ describe('validity-first v2 CLI', () => {
     }
   });
 
+  it('refuses a misspelled frozen absolute cap instead of accepting a winning result without it', async () => {
+    const typo = run(cwd, [...INIT, '--max-trial-tme', '11']);
+    assert.equal(typo.status, 4, typo.stdout + typo.stderr);
+    assert.match(typo.stderr, /Unknown flag.*--max-trial-tme/);
+    await assert.rejects(readFile(join(cwd, 'killswitch.json')), { code: 'ENOENT' });
+    ok(cwd, [...INIT, '--max-trial-time', '11']);
+    assert.equal((await state(cwd)).contract.maxTrialTime, 11);
+    ok(cwd, CAL); ok(cwd, WIN);
+    verdict(cwd, 'INCONCLUSIVE', 3);
+  });
+
   it('receipt is a read-only preview at an exact cap and cannot invalidate completed proof', async () => {
     ok(cwd, INIT); ok(cwd, CAL); ok(cwd, ['log', '2', '--usd', '1']);
     const path = join(cwd, 'killswitch.json');
     const before = await readFile(path, 'utf8');
+    const dryRun = run(cwd, ['check', '--dry-run']);
+    assert.equal(dryRun.status, 4, dryRun.stdout + dryRun.stderr);
+    assert.match(dryRun.stderr, /Unknown flag.*--dry-run/);
+    assert.equal(await readFile(path, 'utf8'), before, 'a mistaken preview flag must not close the contract');
     const preview = JSON.parse(ok(cwd, ['receipt']).stdout);
     assert.equal(preview.action, 'PARK');
     assert.equal(await readFile(path, 'utf8'), before, 'receipt must not close the contract');
