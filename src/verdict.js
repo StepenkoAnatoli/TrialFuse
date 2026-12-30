@@ -354,11 +354,89 @@ function finish(verdict, code, reason, extra) {
   return { verdict, code, reason, ...extra };
 }
 
-export function formatCheck(report) {
-  const lines = [`Question: ${report.contract.question}`, report.verdict, report.reason];
+// Presentation only. The legacy reason strings remain the inputs to
+// assertDecisionConsistent and are never rewritten in historical state.
+export function decisionDisplay(report, state) {
+  let reason = report.reason;
+  let trialReason = report.trial?.reason ?? null;
+  const comparisons = [];
+  const result = state?.results.at(-1);
+  if (result?.outcome !== 'scored' || result.used !== 'yes' ||
+      (state.version === 2 && report.trial?.validity !== 'VALID')) {
+    return { reason, trialReason, comparisons };
+  }
+  const c = state.contract;
+  const max = scaledFromStored(c.maxOverhead, 'maxOverhead');
+  const overhead = state.version === 2 ? overheadFlagsV2(result, c) : overheadFlags(result, c);
+  const guardrails = overhead.lteMax ? 'met' : 'exceeded';
+  const gain = fromScaled(gainOf(result, c));
+  const exactGain = `${gain > 0 ? '+' : ''}${gain}`;
+  const relation = { gt: '>', eq: '=', lt: '<', lte: '<=' };
+
+  function compare(label, before, after, absolute, units, prefix = '') {
+    const base = units(before, `${label} baseline`);
+    const value = units(after, `${label} with-it`);
+    const cap = absolute == null ? null : units(absolute, `${label} absolute cap`);
+    if (base === 0) {
+      if (cap != null) {
+        comparisons.push(`${label} ratio: not applicable (zero baseline; absolute cap applies).`);
+      } else {
+        comparisons.push(`${label} ratio: undefined (${prefix}${after} / ${prefix}${before}); ${value === 0 ? 'no increase (met)' : 'positive increase (exceeded); treated as infinite overhead'}.`);
+      }
+    } else {
+      const rel = ratioVsMax(value, base, max);
+      comparisons.push(`${label} ratio: ${prefix}${after} / ${prefix}${before} ${relation[rel]} ${c.maxOverhead}x (${rel === 'gt' ? 'exceeded' : 'met'}).`);
+    }
+    if (cap != null) {
+      const rel = value > cap ? '>' : value === cap ? '=' : '<';
+      comparisons.push(`${label} absolute: ${prefix}${after} ${rel} ${prefix}${absolute} (${value > cap ? 'exceeded' : 'met'}).`);
+    }
+  }
+
+  compare('Time', result.baselineTime, result.withItTime, state.version === 2 ? c.maxTrialTime : null, scaledFromStored);
+  if (result.baselineUsd != null && result.withItUsd != null) {
+    compare('Cost', result.baselineUsd, result.withItUsd, state.version === 2 ? c.maxTrialUsd : null, centsFromStored, '$');
+  }
+  if (state.version === 2) {
+    // The report's trial reason is still the original verified string. Only
+    // replace a scored VALID reason in the displayed copy.
+    trialReason = `Gain ${exactGain} ${c.metric}; guardrails ${guardrails} (DROP mode: ${c.dropMode}); eligible exposure ${result.completed}/${result.assigned}.`;
+    if (reason === report.trial.reason) reason = trialReason;
+  } else {
+    // Match complete historical generated score phrases, including their
+    // known wrappers; don't edit arbitrary owner-supplied text.
+    const oldGain = `Gain ${formatGain(gain)} ${c.metric}`;
+    const newGain = `Gain ${exactGain} ${c.metric}`;
+    const oldOver = formatOverhead(overhead.display);
+    const variants = [
+      [`${oldGain} >= ${c.minGain} and overhead ${oldOver} <= ${c.maxOverhead}x.`,
+       `${newGain} >= ${c.minGain}; guardrails met.`],
+      [`${oldGain} <= ${c.tooSmallGain} and overhead ${oldOver} > ${c.maxOverhead}x.`,
+       `${newGain} <= ${c.tooSmallGain}; guardrails exceeded.`],
+      [`${oldGain}, overhead ${oldOver}. In between KEEP and DROP.`,
+       `${newGain}; guardrails ${guardrails}. In between KEEP and DROP.`],
+    ];
+    for (const [oldText, newText] of variants) {
+      for (const [prefix, suffix] of [
+        ['', ''],
+        ['', ' One finite follow-up is allowed via killswitch extend.'],
+        ['', ' Follow-up budget is in use.'],
+        ['Second unsuccessful trial. ', ' Follow-up is exhausted.'],
+      ]) {
+        if (reason === prefix + oldText + suffix) reason = prefix + newText + suffix;
+      }
+    }
+  }
+  return { reason, trialReason, comparisons };
+}
+
+export function formatCheck(report, state) {
+  const display = decisionDisplay(report, state);
+  const lines = [`Question: ${report.contract.question}`, report.verdict, display.reason];
   lines.push(`Budget: ${report.budget}`);
   lines.push(`Budget growth: ${report.growth}`);
-  if (report.trial) lines.push(`Trial: ${report.trial.validity}; ${report.trial.reason}`);
+  if (report.trial) lines.push(`Trial: ${report.trial.validity}; ${display.trialReason}`);
+  lines.push(...display.comparisons);
   for (const warning of report.warnings) lines.push(`Warning: ${warning}`);
   return `${lines.join('\n')}\n`;
 }
