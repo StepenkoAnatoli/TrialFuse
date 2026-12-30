@@ -20,13 +20,17 @@ const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Q?',
 const set = (args, flag, value) => args.map((x, i) => args[i - 1] === flag ? value : x);
 
 let cwd;
-beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'killswitch-use-')); });
-afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
+// Registered in each suite: Node 20.0.0 runs file-level hooks once, not per test.
+function freshFolder() {
+  beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'killswitch-use-')); });
+  afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
+}
 const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
 const ok = (args) => { const r = run(args); assert.equal(r.status, 0, r.stdout + r.stderr); return r; };
 const state = async () => JSON.parse(await readFile(join(cwd, 'killswitch.json'), 'utf8'));
 
 describe('hours and minutes', () => {
+  freshFolder();
   it('logs minutes that are not finite decimal hours and counts them exactly', async () => {
     ok(INIT);
     assert.equal(ok(['log', '7m']).stdout, 'Logged 7m.\n');
@@ -66,6 +70,7 @@ describe('hours and minutes', () => {
 });
 
 describe('folders without hard links', () => {
+  freshFolder();
   const noLinks = async () => { throw Object.assign(new Error('operation not supported'), { code: 'ENOTSUP' }); };
 
   it('publishes by exclusive create, never over an existing file', async () => {
@@ -86,6 +91,7 @@ describe('folders without hard links', () => {
 });
 
 describe('init prompts', () => {
+  freshFolder();
   // Answers by prompt label; an array gives one answer per time it is asked.
   async function prompted(flags, answers) {
     const stdin = Object.assign(new PassThrough(), { isTTY: true });
