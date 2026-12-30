@@ -1,6 +1,6 @@
 # Proposal: stop unproven investment without prematurely killing good ideas
 
-**Status:** design for owner review, not an implementation or revised v1 verdict rule.
+**Status:** owner approved this design. V2 is opt-in and implemented separately from the unchanged v1 decision semantics; see [implementation decisions](DECISIONS.md) and the README for exact commands.
 
 ## Purpose
 
@@ -91,7 +91,7 @@ A small durable local record (optionally linked from a PR), including:
 - **Good project, rare event:** a validated ledger checker may catch a costly, infrequent loss. Set realistic exposure or an evidence-based loss/benefit threshold at init; don't call zero catches in a tiny exposure proof of zero value. Stop funding if adequate exposure cannot be obtained cheaply.
 - **Actual negative result:** a representative, predeclared trial has ample headroom, correct measurements and equal adoption; no meaningful gain plus unacceptable overhead meets the frozen negative bar. DROP even if the author believes a sixth round might win.
 
-## 6. Minimal v2 implementation (after owner approval)
+## 6. Minimal v2 implementation
 
 Extend the existing zero-dependency CLI; do not build a project manager or benchmark runner.
 
@@ -119,4 +119,4 @@ Extend the existing zero-dependency CLI; do not build a project manager or bench
 | Terminal result then a later result or request to extend | refusal; reopening only with distinct owner-approved linked contract |
 | Existing v1 state | original decision semantics unchanged; no implicit migration |
 
-**Open owner decision:** agree on the semantics above before touching the verdict engine. Keep v2 small enough that Killswitch itself can be evaluated under a frozen Killswitch contract.
+**Owner decision:** approve implementation of this contract, without retroactively reclassifying previous experiments. Keep v2 small enough that Killswitch itself can be evaluated under a frozen Killswitch contract.

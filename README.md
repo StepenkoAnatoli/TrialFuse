@@ -1,12 +1,74 @@
 # killswitch
 
-Decide early whether a project is worth continuing. Freeze keep/drop criteria on day one, log spend, then get a KEEP / DROP / INCONCLUSIVE / TESTING verdict.
+Decide early whether a project is worth continuing. Freeze the experiment and budget on day one. **Validity-first v2** separates an invalid test from a failed idea, while still stopping unproven spending. Legacy v1 contracts retain their original semantics.
 
 ## Why
 
 Set kill criteria before you build. Tiny gains plus high overhead means drop. A project that drags on for weeks before being dropped has already spent the budget the rule was meant to save.
 
-## 30-second quickstart
+## Validity-first v2 quickstart (recommended for new projects)
+
+Use Node.js 20+ from a clone. The numbers are examples; choose meaningful thresholds and a cheap, representative test for your own hypothesis. Explicit `--version 2` opts into the new contract. With a terminal, `node bin/killswitch.js init --version 2` prompts for required fields.
+
+```sh
+node bin/killswitch.js init --version 2 \
+  --project Demo \
+  --scope "Developers reviewing repeated evidence handoffs" \
+  --question "Does the checker improve supported decisions?" \
+  --proof "Gain >= 15 points at <= 1.5x time" \
+  --test "Matched representative handoff tasks" \
+  --baseline-method "Normal citations without the checker" \
+  --metric points --direction higher --min-score 0 --max-score 100 \
+  --min-gain 15 --too-small 5 --max-overhead 1.5 --drop-mode both \
+  --aggregation "One paired round; 100-point scale; seconds; count missing runs" \
+  --require-cost no --require-evidence yes \
+  --validity-checks "Comparable arms, working controls, enough headroom" \
+  --opportunity "One representative completed handoff" --min-exposure 10 \
+  --max-hours 2 --max-usd 0 \
+  --max-extend-hours 1 --max-extend-usd 0 --max-extend-days 0 \
+  --follow-up "Resolve the named evidence uncertainty only" \
+  --drop-if "Independently documented unacceptable operational harm" \
+  --reopen-when "Real new evidence or a materially different use case" \
+  --next-investment "One additional hour and $0"
+
+# Illustrative local files; in an actual run retain real evidence, not invented logs.
+# calibration.txt and trial.txt must exist before these commands.
+node bin/killswitch.js log 0.5 --note "Calibration and paired test"
+node bin/killswitch.js calibrate --status pass --note "Controls and representativeness checked" --evidence calibration.txt
+node bin/killswitch.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 \
+  --used yes --validity valid --validity-reason "Frozen checks met" \
+  --assigned 10 --completed 10 --evidence trial.txt --note "Matched results" --salvage "Retain the reference checker"
+node bin/killswitch.js check
+node bin/killswitch.js receipt
+```
+
+### V2 rules
+
+| Check action | Exit | Meaning |
+|---|---:|---|
+| KEEP | 0 | Valid, timely proof meets the frozen benefit and guardrails. Stop this contract; explicitly approve the next bounded one. |
+| DROP | 1 | Valid negative evidence meets the negative bar, or independently verified hard-stop evidence is explicitly attested. Stop the scoped investment. |
+| TESTING | 2 | No scored or invalid attempt yet; budget remains. Calibrate before efficacy scoring. |
+| INCONCLUSIVE | 3 | A predeclared bounded follow-up is available or approved. No spending on it until `extend`. |
+| error | 4 | Malformed input, state, or forbidden operation; no verdict. |
+| PARK | 5 | Budget/eligible follow-up exhausted without decisive proof, or owner chooses to stop. Equally terminal for spending, but not proof the idea failed. |
+
+A result reports **VALID** or **INVALID** with a reason, separately from the check action. Valid evidence between the two bars is inconclusive. Scores cannot KEEP or efficacy-DROP if the baseline has insufficient headroom, eligible completed exposure is below the frozen minimum, the tool was not used, calibration is absent/invalid, requested/required evidence is unavailable, or the owner explicitly records invalidity.
+
+- Freeze the negative bar with `--drop-mode both|gain|overhead|either` (default `both` preserves the original small-gain AND excessive-overhead bar). For example, a rare-event checker may need a gain-only rule; once adequate eligible exposure is established, zero benefit can meet that rule even at low overhead. Gain-only/either require non-overlapping thresholds. KEEP always requires meaningful gain and all guardrails.
+- Calibration is a manual attestation against the frozen validity requirements; pass once for each attempt. `calibrate --status fail --note ...` consumes a bounded attempt without a score. Invalid measurement can also be recorded via `result invalid --validity-reason TEXT --assigned N --completed N --note TEXT`; no fabricated scores are needed.
+- For each scored attempt `result --validity valid|invalid --validity-reason TEXT --assigned N --completed N` records the actual denominators, including blocked attempts. If evidence is supplied it must be a readable local file; when the contract requires evidence, absence produces an invalid trial. A zero-catch test below the minimum exposure cannot justify efficacy DROP.
+- `result fail --validity valid --validity-reason TEXT --assigned N --completed N --evidence FILE --note TEXT` is a manual **hard-stop attestation** against the frozen `--drop-if`. It requires a retained file, not calibration or ordinary efficacy exposure. The CLI cannot judge whether the file actually proves the claim; the owner must verify it independently.
+- `extend --eligible yes --reason TEXT [--hours N] [--usd N] [--days N | --deadline DATE]` requires attesting the frozen follow-up condition; exactly one is possible. No extra budget is necessary if the existing allowance suffices. The first trial's reason/classification is preserved. A failed or invalid follow-up with no decisive negative evidence becomes PARK. `--follow-up none` disallows it. New caps may not be introduced during extension.
+- Spending is manually logged, not intercepted; a log records actual spend even when it exceeds a limit. At a positive cap, `check` without proof may PARK; record already-completed timely proof before closing the contract. A $0 money cap allows free work within the time/deadline cap. V2 deadlines are inclusive UTC dates so a timezone change cannot move the recorded decision boundary. No late winning result can KEEP. A late finding may be noted using `audit`.
+- Optional frozen absolute guardrails `--max-trial-time N` (same unit as paired time) and `--max-trial-usd N` supplement ratios for positive baselines; for a zero baseline they replace the undefined ratio for that measure. Absolute USD requires a cost pair.
+- `park --reason TEXT` declines further investment without inventing a failed experiment. `receipt` returns the contract, budget, spend, evidence hashes, trial validity, decision, salvage notes and next action as local JSON. `audit --note TEXT [--evidence FILE]` adds a post-decision note without rewriting the original; changed/deleted evidence is warned about. Suspend reliance on a result until independently resolved. Do not publish receipts containing private paths or notes.
+- Reopening requires a separate directory and explicit new contract: run v2 init there with `--previous ../old/killswitch.json --reopen-reason "material new evidence"` and the complete new criteria/budget. The prior contract must have a recorded terminal decision. Its identity, verdict, reason and aggregate spend are linked without editing it. The tool cannot authenticate the human owner or establish that the reason is genuinely new.
+- The CLI remains local, deterministic, and dependency-free. There is no service, AI, automated scoring, external authorization, repo manipulation, or automatic restart. The human owns calibration quality, manual truth claims and opportunity selection. Hashes check bytes relative to the stored receipt, not scientific validity or tamper-proof history.
+
+See the [approved design](docs/validity-first-decision.md) and [implementation decisions](docs/DECISIONS.md).
+
+## Legacy v1 quickstart
 
 The numbers below are example settings, not universal defaults. `init` asks for your own bars.
 
@@ -73,7 +135,7 @@ node bin/killswitch.js check
 
 `killswitch init` with no flags asks the same questions interactively.
 
-## State machine
+## Legacy v1 state machine
 
 - `TESTING`: no counted result yet, and spend/deadline have not gone past the frozen budget.
 - `INCONCLUSIVE`: the first completed trial is between KEEP and DROP, or the tool was not used. One follow-up is allowed, and only after `extend`.
@@ -82,7 +144,7 @@ node bin/killswitch.js check
 
 A KEEP or DROP reached in time stays that verdict when checked later.
 
-## What stays manual
+## What stays manual in v1
 
 - You decide whether the written drop-if condition happened, then record `result fail`.
 - You log hours and money yourself.
@@ -90,7 +152,7 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 - A local SHA-256 detects later edits to the frozen contract. It is not a tamper-proof commitment: someone who can rewrite the file can also rewrite the hash.
 - Commands publish lock metadata atomically. A lock is recovered only when its pid is dead. A live pid is never stolen, even if the lock is old. An empty or unreadable lock is left alone.
 
-## Commands
+## Legacy v1 commands
 
 - `init` writes `killswitch.json` and stores a SHA-256 of the frozen contract, including the aggregation receipt and the maximum follow-up extension.
 - `log <hours> [--usd N] [--note ...]` appends spend. Hours must convert to whole minutes and money to whole cents; extra precision such as `$1.005` is rejected.

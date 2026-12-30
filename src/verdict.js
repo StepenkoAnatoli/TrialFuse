@@ -17,6 +17,10 @@ import {
 
 const SCALE = 10 ** DECIMAL_PLACES;
 
+function decisionDay(state, now) {
+  return state.version === 2 ? now.toISOString().slice(0, 10) : todayISO(now);
+}
+
 export function budgetSummary(state, now = new Date()) {
   const spent = totals(state.spend);
   const budget = effectiveBudget(state);
@@ -31,7 +35,7 @@ export function budgetSummary(state, now = new Date()) {
   }
 
   if (budget.deadline) {
-    const left = daysBetween(todayISO(now), budget.deadline);
+    const left = daysBetween(decisionDay(state, now), budget.deadline);
     if (left > 1) parts.push(`${left} days left`);
     else if (left === 1) parts.push('1 day left');
     else if (left === 0) parts.push('deadline is today');
@@ -147,7 +151,7 @@ export function budgetOverrun(state, now = new Date(), spend = totals(state.spen
   const minutes = spend.minutes ?? minutesFromStored(spend.hours ?? 0, 'hours');
   const cents = spend.cents ?? centsFromStored(spend.usd ?? 0, 'usd');
   const over = [];
-  if (budget.deadline && todayISO(now) > budget.deadline) {
+  if (budget.deadline && decisionDay(state, now) > budget.deadline) {
     over.push(`deadline ${budget.deadline} passed`);
   }
   if (budget.maxHours != null && minutes > minutesFromStored(budget.maxHours, 'maxHours')) {
@@ -242,7 +246,8 @@ async function trialVerdict(result, state, { now, cwd }) {
   return { verdict: 'INCONCLUSIVE', reason: why, gain, overhead, evidence };
 }
 
-export async function evaluate(state, { now = new Date(), cwd = process.cwd(), ignoreDecision = false } = {}) {
+export async function evaluate(state, { now = new Date(), cwd = process.cwd(), ignoreDecision = false, allowAtCap = false } = {}) {
+  if (state.version === 2) return evaluateV2(state, { now, cwd, ignoreDecision, allowAtCap });
   const contract = state.contract;
   const warnings = [];
   const budget = budgetSummary(state, now);
@@ -317,9 +322,26 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd(), i
 }
 
 export async function assertDecisionConsistent(state, cwd = process.cwd()) {
+  if (state.version === 2) {
+    for (const [i, r] of state.results.entries()) {
+      const trial = classifyV2Trial(r, state, i);
+      if (trial.validity !== r.observedValidity || trial.reason !== r.observedReason || trial.verdict !== r.observedVerdict) {
+        throw new Error('killswitch.json trial classification is not re-derivable from the records.');
+      }
+    }
+    if (state.results.length === 2 && classifyV2Trial(state.results[0], state, 0).verdict !== 'INCONCLUSIVE') {
+      throw new Error('killswitch.json has a second result after a decisive first trial.');
+    }
+    if (state.extension) {
+      const first = classifyV2Trial(state.results[0], state, 0);
+      if (first.verdict !== 'INCONCLUSIVE' || state.results[0].frozenReason !== first.reason) {
+        throw new Error('killswitch.json extended a decisive or altered first trial.');
+      }
+    }
+  }
   if (!state.decision) return;
-  const derived = await evaluate(state, { cwd, ignoreDecision: true });
-  if (derived.verdict !== state.decision.verdict) {
+  const derived = await evaluate(state, { cwd, ignoreDecision: true, ...(state.version === 2 ? { now: new Date(state.decision.at) } : {}) });
+  if (derived.verdict !== state.decision.verdict || (state.version === 2 && derived.reason !== state.decision.reason)) {
     throw new Error(`${'killswitch.json'} cached decision is not re-derivable from the records.`);
   }
 }
@@ -336,6 +358,7 @@ export function formatCheck(report) {
   const lines = [`Question: ${report.contract.question}`, report.verdict, report.reason];
   lines.push(`Budget: ${report.budget}`);
   lines.push(`Budget growth: ${report.growth}`);
+  if (report.trial) lines.push(`Trial: ${report.trial.validity}; ${report.trial.reason}`);
   for (const warning of report.warnings) lines.push(`Warning: ${warning}`);
   return `${lines.join('\n')}\n`;
 }
@@ -355,4 +378,111 @@ function formatOverhead(n) {
   if (n == null) return 'unknown';
   if (!Number.isFinite(n)) return 'infinite';
   return `${Math.round(n * 100) / 100}x`;
+}
+
+// V2 evaluation uses the observation fixed at result-recording time. A later
+// audit of a missing evidence file is visible but cannot rewrite the decision.
+export function isTerminal(verdict) {
+  return ['KEEP', 'DROP', 'PARK'].includes(verdict);
+}
+
+export function classifyV2Trial(result, state, index) {
+  const c = state.contract;
+  const invalid = reason => ({ verdict: 'INCONCLUSIVE', validity: 'INVALID', reason });
+  if (result.validityClaim === 'invalid' || result.outcome === 'invalid') return invalid(result.validityReason);
+  if ((c.requireEvidence || result.evidence || result.outcome === 'fail') && !result.evidenceVerified) {
+    return invalid('Required or supplied evidence was not verified at recording.');
+  }
+  if (result.outcome === 'fail') {
+    return { verdict: 'DROP', validity: 'VALID', reason: `Verified hard stop (owner attestation): ${c.dropIf}. ${result.note}` };
+  }
+  if (!result.calibrationVerified) return invalid('No verified calibration for this attempt.');
+  if (result.used !== 'yes') return invalid('Tool not used; efficacy not tested. Adoption can be a separately frozen hard stop.');
+  if (result.completed < c.minExposure) {
+    return invalid(`Insufficient eligible exposure: ${result.completed}/${result.assigned} completed; minimum ${c.minExposure}.`);
+  }
+  if (ceilingWarning(result, c)) return invalid('Test lacks headroom for frozen minimum gain.');
+  const spent = { minutes: minutesFromStored(result.spendHours, 'trial hours'), cents: centsFromStored(result.spendUsd, 'trial USD') };
+  const atTrial = index === 0 ? { ...state, extension: null } : state;
+  const over = budgetOverrun(atTrial, new Date(result.at), spent);
+  if (over.length) return invalid(`Late evidence: ${over.join('; ')}.`);
+  const gain = gainOf(result, c);
+  const overhead = overheadFlagsV2(result, c);
+  const small = gain <= scaledFromStored(c.tooSmallGain, 'too-small gain');
+  const overGuardrail = overhead.gtMax;
+  const negative = { both: small && overGuardrail, gain: small, overhead: overGuardrail, either: small || overGuardrail }[c.dropMode];
+  const verdict = gain >= scaledFromStored(c.minGain, 'min gain') && overhead.lteMax ? 'KEEP' : negative ? 'DROP' : 'INCONCLUSIVE';
+  return {
+    verdict, validity: 'VALID',
+    reason: `Gain ${fromScaled(gain) > 0 ? '+' : ''}${fromScaled(gain)} ${c.metric}; measured overhead ${formatOverhead(overhead.display)}; guardrails ${overhead.lteMax ? 'met' : 'exceeded'} (DROP mode: ${c.dropMode}); eligible exposure ${result.completed}/${result.assigned}.`,
+  };
+}
+
+// At a monetary budget of zero, free work is still allowed. Days are inclusive.
+// At an exact positive cap a result already completed may be recorded before
+// check closes the contract; new discretionary work is not authorized.
+export function exhaustedCaps(state) {
+  const budget = effectiveBudget(state);
+  const spent = totals(state.spend);
+  const hits = [];
+  if (budget.maxHours != null && spent.minutes === minutesFromStored(budget.maxHours, 'hours')) hits.push('hours');
+  if (budget.maxUsd > 0 && spent.cents === centsFromStored(budget.maxUsd, 'USD')) hits.push('money');
+  return hits;
+}
+
+function followUpAvailable(state) {
+  if (state.results.length !== 1 || state.extension || state.contract.followUp === 'none') return false;
+  const hits = exhaustedCaps(state);
+  return (!hits.includes('hours') || state.contract.maxExtendHours > 0) &&
+         (!hits.includes('money') || state.contract.maxExtendUsd > 0);
+}
+
+async function evaluateV2(state, { now, cwd, ignoreDecision, allowAtCap }) {
+  const contract = state.contract;
+  const warnings = [];
+  const extra = { budget: budgetSummary(state, now), growth: budgetGrowth(state), warnings, contract };
+  for (const r of [...state.calibrations, ...state.results, ...state.audits]) {
+    if (!r.evidence) continue;
+    const e = await evidenceStatus(r, cwd);
+    if (!e.ok) warnings.push(`${e.warning} (historical receipt preserved; review before relying on it).`);
+  }
+  for (const a of state.audits) warnings.push(`Audit ${a.at}: ${a.note}`);
+  const latest = state.results.at(-1);
+  const trial = latest ? classifyV2Trial(latest, state, state.results.length - 1) : null;
+  if (trial) extra.trial = trial;
+  const action = (verdict, reason) => finish(verdict, { KEEP: 0, DROP: 1, TESTING: 2, INCONCLUSIVE: 3, PARK: 5 }[verdict], reason, extra);
+  if (!ignoreDecision && state.decision) return action(state.decision.verdict, state.decision.reason);
+  if (trial && (trial.verdict === 'KEEP' || trial.verdict === 'DROP')) return action(trial.verdict, trial.reason);
+  if (state.park) return action('PARK', `Owner parked: ${state.park.reason}`);
+  const over = budgetOverrun(state, now);
+  const exhausted = exhaustedCaps(state);
+  if (over.length) return action('PARK', `Budget exhausted without decisive valid proof: ${over.join('; ')}.`);
+  if (state.results.length === 2) return action('PARK', 'Follow-up exhausted without decisive valid proof.');
+  if (state.results.length === 1) {
+    if (state.extension) {
+      if (exhausted.length && !allowAtCap) return action('PARK', `Follow-up budget exhausted: ${exhausted.join(', ')}.`);
+      return action('INCONCLUSIVE', 'One approved follow-up: complete calibration and record its result within budget.');
+    }
+    if (followUpAvailable(state)) return action('INCONCLUSIVE', 'One bounded follow-up is available if the frozen eligibility condition is met.');
+    return action('PARK', 'No eligible follow-up remains; insufficient evidence is not efficacy failure.');
+  }
+  if (exhausted.length && !allowAtCap) return action('PARK', `Budget exhausted without proof: ${exhausted.join(', ')}.`);
+  return action('TESTING', state.calibrations.length ? 'Calibrated. Record the bounded trial.' : 'Calibrate the first test before scoring efficacy.');
+}
+
+// For a zero baseline, a predeclared absolute cap can replace the undefined
+// ratio for that measurement. Otherwise retain ratio AND absolute limits.
+function overheadFlagsV2(result, c) {
+  const max = scaledFromStored(c.maxOverhead, 'maxOverhead');
+  const bt = scaledFromStored(result.baselineTime, 'baseline time');
+  const wt = scaledFromStored(result.withItTime, 'with-it time');
+  const timeLimit = c.maxTrialTime == null ? null : scaledFromStored(c.maxTrialTime, 'max trial time');
+  const costLimit = c.maxTrialUsd == null ? null : centsFromStored(c.maxTrialUsd, 'max trial USD');
+  const exceeded = (base, withIt, absolute) =>
+    (absolute != null && withIt > absolute) ||
+    (!(base === 0 && absolute != null) && ratioVsMax(withIt, base, max) === 'gt');
+  const time = exceeded(bt, wt, timeLimit);
+  const cost = result.baselineUsd != null && exceeded(centsFromStored(result.baselineUsd, 'baseline USD'),
+    centsFromStored(result.withItUsd, 'with-it USD'), costLimit);
+  return { lteMax: !(time || cost), gtMax: Boolean(time || cost), display: overheadOf(result) };
 }

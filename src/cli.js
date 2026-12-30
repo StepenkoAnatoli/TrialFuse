@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { access } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import {
   addDays,
   createState,
@@ -25,7 +25,7 @@ import {
   totals,
   withLock,
 } from './store.js';
-import { assertDecisionConsistent, evaluate, formatCheck } from './verdict.js';
+import { assertDecisionConsistent, classifyV2Trial, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal } from './verdict.js';
 
 export const EXIT_ERROR = 4;
 
@@ -37,6 +37,11 @@ Usage:
   killswitch result --baseline N --with-it N --baseline-time N --with-it-time N --used yes|no --note TEXT [options]
   killswitch result fail --note TEXT
   killswitch check
+  killswitch calibrate --status pass|fail --note TEXT [--evidence FILE] (v2)
+  killswitch result invalid --validity-reason TEXT --assigned N --completed N --note TEXT (v2)
+  killswitch park --reason TEXT (v2)
+  killswitch receipt (v2)
+  killswitch audit --note TEXT [--evidence FILE] (v2; terminal only)
   killswitch extend --reason TEXT [--days N] [--hours N] [--usd N] [--deadline YYYY-MM-DD]
   killswitch help
 
@@ -66,7 +71,15 @@ init flags (non-interactive):
   --max-extend-days N
   --drop-if TEXT
 
-check exit codes: 0 KEEP, 1 DROP, 2 TESTING, 3 INCONCLUSIVE, 4 error
+Validity-first v2 (explicit opt-in, see README):
+  init --version 2, plus --scope TEXT --baseline-method TEXT --validity-checks TEXT
+  --opportunity TEXT --min-exposure N --require-evidence yes|no
+  --follow-up TEXT|none --reopen-when TEXT --next-investment TEXT
+  [--previous FILE --reopen-reason TEXT] [--max-trial-time N] [--max-trial-usd N]
+  [--drop-mode both|gain|overhead|either] (default both)
+  result: --validity valid|invalid --validity-reason TEXT --assigned N --completed N [--salvage TEXT]
+  extend: --eligible yes (manual attestation of frozen follow-up condition)
+check exit codes: 0 KEEP, 1 DROP, 2 TESTING, 3 INCONCLUSIVE, 4 error, 5 PARK (v2)
 `;
 
 export async function main(argv, io = defaultIo()) {
@@ -83,6 +96,10 @@ export async function main(argv, io = defaultIo()) {
     if (command === 'result') return await cmdResult(rest, flags, io);
     if (command === 'check') return await cmdCheck(io);
     if (command === 'extend') return await cmdExtend(flags, io);
+    if (command === 'calibrate') return await cmdCalibrate(flags, io);
+    if (command === 'park') return await cmdPark(flags, io);
+    if (command === 'receipt') return await cmdReceipt(io);
+    if (command === 'audit') return await cmdAudit(flags, io);
 
     io.stderr.write(`Unknown command: ${command}\n\n${HELP}`);
     return EXIT_ERROR;
@@ -142,12 +159,16 @@ function camel(flag) {
 }
 
 async function cmdInit(flags, io) {
+  const version = flags.version === undefined ? 1 : Number(flags.version);
+  if (flags.version !== undefined && !['1', '2'].includes(flags.version)) throw new Error('--version must be 1 or 2.');
   const answers = await collectInitAnswers(flags, io);
   const contract = normalizeContract(answers);
+  if (version === 2) Object.assign(contract, await normalizeV2Contract({ ...flags, ...answers }, contract, io));
+  else if (V2_INIT_FLAGS.some(key => flags[key] !== undefined)) throw new Error('Validity-first options require --version 2.');
   const now = new Date().toISOString();
   const hash = hashContract(contract);
   const state = {
-    version: 1,
+    version,
     createdAt: now,
     contract,
     contractHash: hash,
@@ -155,6 +176,7 @@ async function cmdInit(flags, io) {
     results: [],
     extension: null,
     decision: null,
+    ...(version === 2 ? { calibrations: [], audits: [], park: null } : {}),
   };
 
   return withLock(io.cwd, async () => {
@@ -197,6 +219,7 @@ async function collectInitAnswers(flags, io) {
     maxExtendUsd: flags.maxExtendUsd,
     maxExtendDays: flags.maxExtendDays,
     dropIf: flags.dropIf,
+    ...(flags.version === '2' ? Object.fromEntries(V2_INIT_FLAGS.map(key => [key, flags[key]])) : {}),
   };
 
   const required = [
@@ -239,6 +262,15 @@ async function collectInitAnswers(flags, io) {
     needed.maxExtendUsd = await ask(rl, 'Max extra USD the one follow-up may add', needed.maxExtendUsd);
     needed.maxExtendDays = await ask(rl, 'Max extra days the one follow-up may add', needed.maxExtendDays);
     needed.dropIf = await ask(rl, 'Drop condition', needed.dropIf);
+    if (flags.version === '2') {
+      for (const [key, label] of [
+        ['scope', 'Problem, user and use case'], ['baselineMethod', 'Baseline method'],
+        ['validityChecks', 'Validity checks'], ['opportunity', 'Eligible opportunity'],
+        ['minExposure', 'Minimum completed eligible exposure'], ['requireEvidence', 'Require evidence (yes/no)'],
+        ['followUp', 'Frozen follow-up eligibility (or none)'], ['reopenWhen', 'Reopening condition'],
+        ['nextInvestment', 'Next bounded investment if KEEP'],
+      ]) needed[key] = await ask(rl, label, needed[key]);
+    }
   } finally {
     rl.close();
   }
@@ -354,6 +386,9 @@ async function cmdLog(rest, flags, io) {
       usd: usd ?? 0,
       note,
     });
+    if (state.version === 2 && state.results.length && !state.extension) {
+      throw new Error('No further spending until the frozen follow-up is approved via extend.');
+    }
     await saveState(state, io.cwd);
     io.stdout.write(`Logged ${hours}h` + (usd ? ` and $${usd}` : '') + '.\n');
     return 0;
@@ -361,16 +396,19 @@ async function cmdLog(rest, flags, io) {
 }
 
 async function cmdResult(rest, flags, io) {
-  const outcome = rest[0] === 'fail' ? 'fail' : 'scored';
-  if (rest[0] && rest[0] !== 'fail') {
+  const outcome = rest[0] === 'fail' ? 'fail' : rest[0] === 'invalid' ? 'invalid' : 'scored';
+  if (rest[0] && !['fail', 'invalid'].includes(rest[0])) {
     throw new Error('Usage: killswitch result --baseline N --with-it N --used yes|no --note TEXT');
   }
   if (!hasText(flags.note)) throw new Error('result requires --note explaining the outcome.');
 
   return withLock(io.cwd, async () => {
     const { state } = await loadReady(io);
-    await refuseIfTerminal(state, io);
-    await refuseIfFollowUpBlocked(state, io);
+    if (state.version === 1 && ['validity', 'validityReason', 'assigned', 'completed', 'salvage'].some(k => flags[k] !== undefined)) throw new Error('Validity-first result flags require v2.');
+    if (outcome === 'invalid' && state.version !== 2) throw new Error('result invalid needs v2.');
+    await refuseIfTerminal(state, io, { allowAtCap: state.version === 2 });
+    const independentStop = state.version === 2 && outcome === 'fail' && !state.extension && state.results.length === 1;
+    if (!independentStop) await refuseIfFollowUpBlocked(state, io);
 
     const spent = totals(state.spend);
     const entry = {
@@ -382,11 +420,15 @@ async function cmdResult(rest, flags, io) {
       aggregationReceipt: state.contract.aggregationReceipt,
     };
 
-    if (outcome === 'fail') {
+    if (state.version === 2) await fillV2Trial(entry, state, flags, io);
+    if (independentStop && (entry.validityClaim !== 'valid' || !entry.evidenceVerified)) {
+      throw new Error('An independent hard stop after the first trial requires valid attestation and verified evidence.');
+    }
+    if (outcome === 'fail' || outcome === 'invalid') {
       state.results.push(entry);
       await persistDecision(state, io);
       await saveState(state, io.cwd);
-      io.stdout.write('Recorded result: fail.\n');
+      io.stdout.write(`Recorded result: ${outcome}.\n`);
       return 0;
     }
 
@@ -406,19 +448,22 @@ async function cmdResult(rest, flags, io) {
     if (baselineTimeUnits == null || withItTimeUnits == null) {
       throw new Error('result requires a complete --baseline-time and --with-it-time pair.');
     }
-    if (baselineTimeUnits <= 0) {
+    if (baselineTimeUnits < 0 || (baselineTimeUnits === 0 && !(state.version === 2 && contract.maxTrialTime != null))) {
       throw new Error('Baseline time must be greater than 0 so the overhead ratio is defined.');
     }
     if (withItTimeUnits < 0) throw new Error('With-it time must be a number >= 0.');
     const baselineTime = fromScaled(baselineTimeUnits);
     const withItTime = fromScaled(withItTimeUnits);
 
+    if (state.version === 2 && ['baselineUsd', 'withItUsd'].some(k => flags[k] !== undefined && !hasText(flags[k]))) {
+      throw new Error('Cost measurement flags require values.');
+    }
     const baselineUsd = flags.baselineUsd === undefined ? null : fromCents(parseUsdCents(flags.baselineUsd, 'Baseline USD'));
     const withItUsd = flags.withItUsd === undefined ? null : fromCents(parseUsdCents(flags.withItUsd, 'With-it USD'));
     if ((baselineUsd == null) !== (withItUsd == null)) {
       throw new Error('Cost measurements must be a complete --baseline-usd and --with-it-usd pair.');
     }
-    if (contract.requireCost && (baselineUsd == null || withItUsd == null)) {
+    if ((contract.requireCost || (state.version === 2 && contract.maxTrialUsd != null)) && (baselineUsd == null || withItUsd == null)) {
       throw new Error('This contract requires a complete cost pair.');
     }
     if (!hasText(flags.used)) throw new Error('result requires --used yes|no.');
@@ -432,7 +477,7 @@ async function cmdResult(rest, flags, io) {
     entry.used = parseUsed(flags.used);
     entry.aggregationReceipt = contract.aggregationReceipt;
 
-    if (flags.evidence !== undefined) {
+    if (state.version !== 2 && flags.evidence !== undefined) {
       if (!hasText(flags.evidence)) {
         throw new Error('--evidence needs a file path.');
       }
@@ -467,7 +512,7 @@ async function cmdCheck(io) {
   return withLock(io.cwd, async () => {
     const { state } = await loadReady(io);
     const report = await evaluate(state, { cwd: io.cwd });
-    if ((report.verdict === 'KEEP' || report.verdict === 'DROP') && !state.decision) {
+    if (isTerminal(report.verdict) && !state.decision) {
       state.decision = {
         verdict: report.verdict,
         at: new Date().toISOString(),
@@ -498,6 +543,9 @@ async function cmdExtend(flags, io) {
     }
 
     const contract = state.contract;
+    if (state.version === 2 && ['days', 'deadline', 'hours', 'usd'].some(k => flags[k] !== undefined && !hasText(flags[k]))) throw new Error('Extension flags require values.');
+    if (state.version === 2 && flags.days !== undefined && flags.deadline !== undefined) throw new Error('Choose --days or --deadline, not both.');
+    if (state.version === 2 && flags.eligible !== 'yes') throw new Error('extend requires --eligible yes attesting the frozen follow-up eligibility.');
     const extra = { hours: 0, usd: 0, days: 0, deadline: contract.deadline };
 
     if (hasText(flags.deadline)) {
@@ -506,9 +554,10 @@ async function cmdExtend(flags, io) {
       extra.deadline = deadline;
     } else if (hasText(flags.days)) {
       const days = parseNonNegativeNumber(flags.days, 'Days');
+      if (state.version === 2 && !Number.isSafeInteger(days)) throw new Error('Days must be an integer.');
       if (!days) throw new Error('Days must be greater than 0.');
       extra.days = days;
-      const base = contract.deadline && contract.deadline > todayISO() ? contract.deadline : todayISO();
+      const base = state.version === 2 && contract.deadline ? contract.deadline : contract.deadline && contract.deadline > todayISO() ? contract.deadline : todayISO();
       extra.deadline = addDays(base, days);
     }
 
@@ -520,7 +569,19 @@ async function cmdExtend(flags, io) {
       extra.usd = fromCents(parseUsdCents(flags.usd, 'USD'));
     }
 
-    if (!extra.hours && !extra.usd && extra.deadline === contract.deadline) {
+    if (state.version === 2) {
+      if ((!contract.deadline && (flags.days !== undefined || flags.deadline !== undefined)) ||
+          (contract.maxHours == null && extra.hours !== 0)) throw new Error('Cannot introduce an absent v2 budget limit during follow-up.');
+      if (contract.deadline) {
+        extra.days = daysBetweenSafe(contract.deadline, extra.deadline);
+        if (!Number.isInteger(extra.days) || extra.days < 0) throw new Error('Extension cannot shorten the deadline.');
+      }
+      const hits = exhaustedCaps(state);
+      if ((hits.includes('hours') && !extra.hours) || (hits.includes('money') && !extra.usd)) {
+        throw new Error('Follow-up must have room under each exhausted cap.');
+      }
+    }
+    if (state.version !== 2 && !extra.hours && !extra.usd && extra.deadline === contract.deadline) {
       throw new Error('extend needs at least one of --days, --deadline, --hours, or --usd.');
     }
     if (extra.hours > contract.maxExtendHours) {
@@ -541,10 +602,11 @@ async function cmdExtend(flags, io) {
 
     const first = state.results[0];
     first.frozenVerdict = 'INCONCLUSIVE';
-    first.frozenReason = report.reason;
+    first.frozenReason = state.version === 2 ? report.trial.reason : report.reason;
     state.extension = {
       at: new Date().toISOString(),
       reason: String(flags.reason).trim(),
+      ...(state.version === 2 ? { eligibility: contract.followUp } : {}),
       hours: extra.hours,
       usd: extra.usd,
       days: extra.days,
@@ -570,12 +632,12 @@ async function loadReady(io) {
   return loaded;
 }
 
-async function refuseIfTerminal(state, io) {
-  if (state.decision?.verdict === 'KEEP' || state.decision?.verdict === 'DROP') {
+async function refuseIfTerminal(state, io, { allowAtCap = false } = {}) {
+  if (isTerminal(state.decision?.verdict)) {
     throw new Error(`${state.decision.verdict} is final. Further results, spend, or extensions are refused.`);
   }
-  const report = await evaluate(state, { cwd: io.cwd });
-  if (report.verdict === 'KEEP' || report.verdict === 'DROP') {
+  const report = await evaluate(state, { cwd: io.cwd, allowAtCap });
+  if (isTerminal(report.verdict)) {
     throw new Error(`${report.verdict} is final. Further results, spend, or extensions are refused.`);
   }
 }
@@ -585,19 +647,171 @@ async function refuseIfFollowUpBlocked(state, io) {
     throw new Error('The follow-up limit is exhausted. No further trial may be recorded.');
   }
   if (state.results.length === 0) return;
-  const report = await evaluate(state, { cwd: io.cwd });
+  const report = await evaluate(state, { cwd: io.cwd, allowAtCap: state.version === 2 });
   if (report.verdict === 'INCONCLUSIVE' && !state.extension) {
     throw new Error('INCONCLUSIVE allows one follow-up only after killswitch extend.');
   }
 }
 
 async function persistDecision(state, io) {
+  if (state.version === 2 && state.results.length) {
+    const index = state.results.length - 1;
+    const latest = state.results[index];
+    const trial = classifyV2Trial(latest, state, index);
+    latest.observedValidity = trial.validity;
+    latest.observedReason = trial.reason;
+    latest.observedVerdict = trial.verdict;
+  }
   const report = await evaluate(state, { cwd: io.cwd });
-  if (report.verdict === 'DROP') {
+  if (report.verdict === 'DROP' || (state.version === 2 && isTerminal(report.verdict))) {
     state.decision = {
       verdict: report.verdict,
       at: new Date().toISOString(),
       reason: report.reason,
     };
   }
+}
+
+const V2_INIT_FLAGS = ['scope', 'baselineMethod', 'validityChecks', 'opportunity', 'minExposure',
+  'requireEvidence', 'followUp', 'reopenWhen', 'nextInvestment', 'previous', 'reopenReason',
+  'maxTrialTime', 'maxTrialUsd', 'dropMode'];
+
+function integerFlag(value, label, min = 0) {
+  const n = parseNumber(value, label);
+  if (!Number.isSafeInteger(n) || n < min) throw new Error(`${label} must be an integer >= ${min}.`);
+  return n;
+}
+
+async function normalizeV2Contract(flags, base, io) {
+  const dropMode = flags.dropMode === undefined ? 'both' : requiredText(flags.dropMode, 'Drop mode');
+  if (!['both', 'gain', 'overhead', 'either'].includes(dropMode)) throw new Error('Drop mode must be both, gain, overhead, or either.');
+  if (['gain', 'either'].includes(dropMode) && parseScaled(base.tooSmallGain, 'Too-small gain') >= parseScaled(base.minGain, 'Minimum gain')) throw new Error('Gain-only DROP and KEEP thresholds must not overlap.');
+  const requireEvidence = parseUsed(requiredText(flags.requireEvidence, 'Require evidence')) === 'yes';
+  const maxTrialTime = flags.maxTrialTime === undefined ? null : fromScaled(parseScaled(requiredText(flags.maxTrialTime, 'Max trial time'), 'Max trial time'));
+  const maxTrialUsd = flags.maxTrialUsd === undefined ? null : fromCents(parseUsdCents(requiredText(flags.maxTrialUsd, 'Max trial USD'), 'Max trial USD'));
+  if (maxTrialTime != null && maxTrialTime < 0) throw new Error('Max trial time must be >= 0.');
+  const scoreRange = parseScaled(base.maxScore, 'Max score') - parseScaled(base.minScore, 'Min score');
+  if (!Number.isSafeInteger(scoreRange) || parseScaled(base.minGain, 'Minimum gain') > scoreRange) throw new Error('Minimum gain exceeds the exact score range.');
+  if (!Number.isSafeInteger(base.maxExtendDays)) throw new Error('Max extend days must be an integer.');
+  let parent = null;
+  if (flags.previous !== undefined || flags.reopenReason !== undefined) {
+    const previous = resolve(io.cwd, requiredText(flags.previous, 'Previous contract file'));
+    const reopenReason = requiredText(flags.reopenReason, 'Reopen reason (new evidence or different use case)');
+    if (basename(previous) !== FILE_NAME || dirname(previous) === resolve(io.cwd)) throw new Error('Use a prior killswitch.json in a distinct directory.');
+    const { state } = await loadState(dirname(previous));
+    await assertDecisionConsistent(state, dirname(previous));
+    if (!state.decision || !isTerminal(state.decision.verdict)) throw new Error('Previous contract must have a recorded terminal decision; run check there first.');
+    const spent = totals(state.spend);
+    parent = { contractHash: state.contractHash, project: state.contract.project, verdict: state.decision.verdict,
+      at: state.decision.at, reason: state.decision.reason, hours: spent.hours, usd: spent.usd, reopenReason };
+  }
+  return {
+    schemaVersion: 2,
+    scope: requiredText(flags.scope, 'Scope (problem, intended users and use case)'),
+    baselineMethod: requiredText(flags.baselineMethod, 'Baseline method'),
+    validityChecks: requiredText(flags.validityChecks, 'Validity checks'),
+    opportunity: requiredText(flags.opportunity, 'Eligible opportunity'),
+    minExposure: integerFlag(flags.minExposure, 'Minimum completed exposure', 1),
+    requireEvidence,
+    followUp: requiredText(flags.followUp, 'Follow-up eligibility (or none)'),
+    reopenWhen: requiredText(flags.reopenWhen, 'Reopening condition'),
+    nextInvestment: requiredText(flags.nextInvestment, 'Next bounded investment if KEEP'),
+    maxTrialTime, maxTrialUsd, dropMode, parent,
+  };
+}
+
+async function optionalEvidence(flags, io) {
+  if (flags.evidence === undefined) return null;
+  const path = requiredText(flags.evidence, 'Evidence file');
+  return { path, sha256: await hashFile(resolve(io.cwd, path)) };
+}
+
+async function fillV2Trial(entry, state, flags, io) {
+  entry.validityClaim = entry.outcome === 'invalid' ? 'invalid' : requiredText(flags.validity, 'Validity claim');
+  if (!['valid', 'invalid'].includes(entry.validityClaim)) throw new Error('--validity must be valid or invalid.');
+  entry.validityReason = requiredText(flags.validityReason, 'Validity reason (address frozen criteria)');
+  entry.assigned = integerFlag(flags.assigned, 'Assigned exposure');
+  entry.completed = integerFlag(flags.completed, 'Completed eligible exposure');
+  if (entry.completed > entry.assigned) throw new Error('Completed eligible exposure cannot exceed assigned.');
+  entry.spendCount = state.spend.length;
+  entry.salvage = flags.salvage === undefined ? '' : requiredText(flags.salvage, 'Salvage');
+  entry.evidence = await optionalEvidence(flags, io);
+  entry.evidenceVerified = Boolean(entry.evidence && (await evidenceStatus(entry, io.cwd)).ok);
+  const calibration = state.calibrations.find(c => c.attempt === state.results.length);
+  entry.calibrationVerified = entry.outcome === 'scored' && Boolean(calibration && (await evidenceStatus(calibration, io.cwd)).ok);
+}
+
+async function cmdCalibrate(flags, io) {
+  const status = requiredText(flags.status, 'Calibration status');
+  if (!['pass', 'fail'].includes(status)) throw new Error('--status must be pass or fail.');
+  const note = requiredText(flags.note, 'Calibration note (baseline, controls, exposure)');
+  return withLock(io.cwd, async () => {
+    const { state } = await loadReady(io);
+    if (state.version !== 2) throw new Error('calibrate requires a v2 contract.');
+    await refuseIfTerminal(state, io, { allowAtCap: true });
+    await refuseIfFollowUpBlocked(state, io);
+    const attempt = state.results.length;
+    if (state.calibrations.some(c => c.attempt === attempt)) throw new Error('This attempt already has a recorded calibration.');
+    const evidence = await optionalEvidence(flags, io);
+    const verified = evidence && (await evidenceStatus({ evidence }, io.cwd)).ok;
+    if (status === 'pass' && (!state.contract.requireEvidence || verified) && (!evidence || verified)) {
+      state.calibrations.push({ at: new Date().toISOString(), attempt, note, evidence });
+    } else {
+      // Failed calibration consumes a bounded attempt, but is not a scored trial.
+      const spent = totals(state.spend);
+      state.results.push({ at: new Date().toISOString(), outcome: 'invalid', note,
+        validityClaim: 'invalid', validityReason: status === 'fail' ? `Calibration failed: ${note}` : 'Calibration required evidence not verified.',
+        spendHours: spent.hours, spendUsd: spent.usd, aggregationReceipt: state.contract.aggregationReceipt,
+        assigned: 0, completed: 0, spendCount: state.spend.length, salvage: '', evidence,
+        evidenceVerified: Boolean(verified), calibrationVerified: false });
+      await persistDecision(state, io);
+    }
+    await saveState(state, io.cwd);
+    io.stdout.write(`Calibration recorded for attempt ${attempt + 1}.\n`);
+    return 0;
+  });
+}
+
+async function cmdReceipt(io) {
+  return withLock(io.cwd, async () => {
+    const { state } = await loadReady(io);
+    if (state.version !== 2) throw new Error('receipt requires a v2 contract.');
+    const report = await evaluate(state, { cwd: io.cwd });
+    if (isTerminal(report.verdict) && !state.decision) {
+      state.decision = { verdict: report.verdict, at: new Date().toISOString(), reason: report.reason };
+      await saveState(state, io.cwd);
+    }
+    io.stdout.write(JSON.stringify({ ...state, budget: effectiveBudget(state), spent: totals(state.spend),
+      action: report.verdict, reason: report.reason, trial: report.trial ?? null, warnings: report.warnings,
+      next: report.verdict === 'KEEP' ? state.contract.nextInvestment : isTerminal(report.verdict) ? 'Stop spending.' : 'Within contract only.' }, null, 2) + '\n');
+    return 0;
+  });
+}
+
+async function cmdAudit(flags, io) {
+  const note = requiredText(flags.note, 'Audit note');
+  return withLock(io.cwd, async () => {
+    const { state } = await loadReady(io);
+    if (state.version !== 2 || !state.decision) throw new Error('audit requires a recorded terminal v2 decision.');
+    state.audits.push({ at: new Date().toISOString(), note, evidence: await optionalEvidence(flags, io) });
+    await saveState(state, io.cwd);
+    io.stdout.write('Audit appended; original decision unchanged.\n');
+    return 0;
+  });
+}
+
+async function cmdPark(flags, io) {
+  const reason = requiredText(flags.reason, 'Park reason');
+  return withLock(io.cwd, async () => {
+    const { state } = await loadReady(io);
+    if (state.version !== 2) throw new Error('park requires a v2 contract.');
+    await refuseIfTerminal(state, io);
+    state.park = { at: new Date().toISOString(), reason };
+    const report = await evaluate(state, { cwd: io.cwd });
+    if (report.verdict !== 'PARK') throw new Error('A decisive result cannot be manually parked.');
+    state.decision = { verdict: 'PARK', at: state.park.at, reason: report.reason };
+    await saveState(state, io.cwd);
+    io.stdout.write('Parked. Stop further spending under this contract.\n');
+    return 0;
+  });
 }
