@@ -214,11 +214,11 @@ async function readLock(path) {
 // Publish a complete file only if none exists yet. A hard link does this
 // atomically, but some places have no hard links (synced and network folders,
 // FAT/exFAT drives). There, an exclusive create still guarantees one winner.
-export async function publishExclusive(path, body, { linkFile = link } = {}) {
+async function publishExclusive(path, body) {
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   await writeSynced(tmp, body, 'wx');
   try {
-    await linkFile(tmp, path);
+    await link(tmp, path);
   } catch (err) {
     if (err?.code === 'EEXIST') throw err;
     await createExclusive(path, body);

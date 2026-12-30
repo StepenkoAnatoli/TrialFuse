@@ -1,5 +1,5 @@
 // Problems met in the first real use of v2 (see docs/DECISIONS.md, item 8).
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../src/cli.js';
-import { formatHours, fromMinutes, minutesFromStored, parseHourMinutes, publishExclusive } from '../src/store.js';
+import { formatHours, fromMinutes, minutesFromStored, parseHourMinutes } from '../src/store.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'killswitch.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Q?', '--proof', 'P', '--test', 'T',
@@ -71,22 +71,37 @@ describe('hours and minutes', () => {
 
 describe('folders without hard links', () => {
   freshFolder();
-  const noLinks = async () => { throw Object.assign(new Error('operation not supported'), { code: 'ENOTSUP' }); };
-
-  it('publishes by exclusive create, never over an existing file', async () => {
-    const path = join(cwd, 'x.json');
-    await publishExclusive(path, 'first', { linkFile: noLinks });
-    await assert.rejects(publishExclusive(path, 'second', { linkFile: noLinks }), { code: 'EEXIST' });
-    assert.equal(await readFile(path, 'utf8'), 'first');
-    assert.deepEqual(await readdir(cwd), ['x.json']);
+  // Loaded into the CLI process: hard links fail as they do in a synced folder.
+  const NO_LINKS = `const fs = require('node:fs');
+fs.promises.link = async () => { throw Object.assign(new Error('operation not supported'), { code: 'ENOTSUP' }); };
+require('node:module').syncBuiltinESMExports();\n`;
+  const preload = async () => { await writeFile(join(cwd, 'no-links.cjs'), NO_LINKS); };
+  const start = (args) => new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--require', './no-links.cjs', BIN, ...args], { cwd });
+    let err = '';
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('close', (status) => resolve({ status, err }));
   });
 
-  it('lets exactly one of many concurrent writers win', async () => {
-    const path = join(cwd, 'x.json');
-    const results = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => publishExclusive(path, String(i), { linkFile: noLinks })));
-    const won = results.flatMap((r, i) => r.status === 'fulfilled' ? [String(i)] : []);
-    assert.deepEqual(won, [await readFile(path, 'utf8')]);
-    assert.ok(results.every(r => r.status === 'fulfilled' || r.reason.code === 'EEXIST'));
+  it('runs a contract there and never overwrites an existing one', async () => {
+    await preload();
+    const first = await start(INIT);
+    assert.equal(first.status, 0, first.err);
+    const frozen = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    const again = await start(INIT);
+    assert.equal(again.status, 4);
+    assert.match(again.err, /already exists/);
+    assert.equal(await readFile(join(cwd, 'killswitch.json'), 'utf8'), frozen);
+    assert.equal((await start(['check'])).status, 2);
+    assert.deepEqual((await readdir(cwd)).sort(), ['killswitch.json', 'no-links.cjs']);
+  });
+
+  it('still lets one command write at a time', async () => {
+    await preload();
+    assert.equal((await start(INIT)).status, 0);
+    const logs = await Promise.all(Array.from({ length: 6 }, () => start(['log', '0.1'])));
+    for (const log of logs) assert.equal(log.status, 0, log.err);
+    assert.equal((await state()).spend.length, 6);
   });
 });
 
@@ -134,8 +149,10 @@ describe('init prompts', () => {
     assert.equal(r.asked.filter(l => l.startsWith('Project name')).length, 1);
   });
 
-  it('defaults the DROP mode to both and does not ask for it in v1', async () => {
-    assert.equal((await prompted(['--version', '2'], { ...ANSWERS(), 'Gain too small': '' })).status, 0);
+  it('asks v2 for the DROP mode, both when left empty, and does not ask v1', async () => {
+    const v2 = await prompted(['--version', '2'], { ...ANSWERS(), 'Gain too small': '' });
+    assert.equal(v2.status, 0, v2.stderr);
+    assert.ok(v2.asked.some(l => l.startsWith('Gain too small')));
     assert.equal((await state()).contract.dropMode, 'both');
     await rm(join(cwd, 'killswitch.json'));
     const v1 = await prompted([], ANSWERS());
