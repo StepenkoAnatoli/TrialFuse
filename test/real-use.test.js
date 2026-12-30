@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../src/cli.js';
-import { formatHours, fromMinutes, minutesFromStored, parseHourMinutes } from '../src/store.js';
+import { formatMinutes, fromMinutes, minutesFromStored, parseHourMinutes } from '../src/store.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'killswitch.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Q?', '--proof', 'P', '--test', 'T',
@@ -60,12 +60,43 @@ describe('hours and minutes', () => {
     assert.equal(run(['check']).status, 5);
   });
 
+  it('shows minute limits exactly, never as rounded hours', async () => {
+    ok(set(set(INIT, '--max-hours', '50m'), '--max-extend-hours', '10m'));
+    assert.match(run(['check']).stdout, /Budget growth: hours 50m \(unchanged\)/);
+    ok(['log', '49m']);
+    ok(['calibrate', '--status', 'fail', '--note', 'n']);
+    assert.match(run(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '11m']).stderr, /frozen max of 10m\./);
+    assert.match(ok(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '10m']).stdout, /Budget now: hours 1,/);
+    assert.match(run(['check']).stdout, /hours 50m → 1 \(\+10m\)/);
+    ok(['log', '12m']);
+    assert.match(run(['check']).stdout, /hours budget exceeded \(1h1m\/1\)/);
+  });
+
+  it('refuses amounts too large to store exactly before writing anything', async () => {
+    const v1 = INIT.slice(0, INIT.indexOf('--scope')).filter((x, i, a) => x !== '--version' && a[i - 1] !== '--version');
+    ok(v1);
+    const before = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    for (const big of ['200000000000000', '200000000000000h', '9007199254740993m', '1000000000000000']) {
+      assert.match(run(['log', big]).stderr, /too large to store exactly/, big);
+    }
+    assert.equal(await readFile(join(cwd, 'killswitch.json'), 'utf8'), before);
+    assert.equal(run(['check']).status, 2);
+    await rm(join(cwd, 'killswitch.json'));
+    assert.equal(run(set(v1, '--max-hours', '200000000000000')).status, 4);
+    assert.equal(run(['check']).status, 4);
+  });
+
+  it('still reads huge hours that an earlier version stored', () => {
+    assert.equal(minutesFromStored(1e15, 'x'), 6e16);
+    assert.equal(minutesFromStored(2e14, 'x'), 1.2e16);
+    for (const m of [2 ** 50, 2 ** 50 - 1, 2 ** 50 - 7]) assert.equal(minutesFromStored(fromMinutes(m), 'x'), m);
+  });
+
   it('round-trips every whole minute and rejects any other stored value', () => {
     for (let m = 0; m <= 6000; m += 1) assert.equal(minutesFromStored(JSON.parse(JSON.stringify(fromMinutes(m))), 'x'), m);
     for (const bad of [0.12, 0.116667, -1, NaN, Infinity, 1e-9, '1', null]) assert.throws(() => minutesFromStored(bad, 'x'));
     assert.equal(parseHourMinutes('2h', 'x'), 120);
-    assert.equal(formatHours(fromMinutes(120)), '2h');
-    assert.equal(formatHours(fromMinutes(61)), '1h1m');
+    for (const [m, text] of [[0, '0'], [3, '0.05'], [120, '2'], [90, '1.5'], [61, '1h1m'], [10, '10m'], [-10, '-10m']]) assert.equal(formatMinutes(m), text);
   });
 });
 
@@ -94,6 +125,22 @@ require('node:module').syncBuiltinESMExports();\n`;
     assert.equal(await readFile(join(cwd, 'killswitch.json'), 'utf8'), frozen);
     assert.equal((await start(['check'])).status, 2);
     assert.deepEqual((await readdir(cwd)).sort(), ['killswitch.json', 'no-links.cjs']);
+  });
+
+  it('leaves no empty or partial contract when init is interrupted', async () => {
+    // The process dies at the step that would make killswitch.json appear.
+    const dying = `${NO_LINKS}const path = require('node:path');
+const isState = (p) => path.basename(String(p)) === 'killswitch.json';
+const { open } = fs.promises;
+fs.promises.open = async (p, ...rest) => { const h = await open(p, ...rest); if (isState(p) && rest[0] === 'wx') process.exit(9); return h; };
+fs.promises.rename = async (from, to) => { if (isState(to)) process.exit(9); };
+require('node:module').syncBuiltinESMExports();\n`;
+    await writeFile(join(cwd, 'no-links.cjs'), dying);
+    assert.equal((await start(INIT)).status, 9);
+    assert.ok(!(await readdir(cwd)).includes('killswitch.json'));
+    await preload();
+    assert.equal((await start(INIT)).status, 0);
+    assert.equal((await start(['check'])).status, 2);
   });
 
   it('still lets one command write at a time', async () => {

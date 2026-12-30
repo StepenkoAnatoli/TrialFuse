@@ -156,7 +156,8 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 - You log hours and money yourself.
 - You choose whether to attach an evidence file. If you do, a changed or missing file cannot prove KEEP.
 - A local SHA-256 detects later edits to the frozen contract. It is not a tamper-proof commitment: someone who can rewrite the file can also rewrite the hash.
-- Commands publish lock metadata atomically. Where hard links don't exist (synced or network folders, FAT drives), an exclusive create is used instead; a crash in the middle of that write can leave an empty lock to delete by hand. A lock is recovered only when its pid is dead. A live pid is never stolen, even if the lock is old. An empty or unreadable lock is left alone.
+- v1 re-derives the saved verdict on every `check`, but not the saved reason text: an edited reason is printed as it stands. v2 refuses it.
+- Commands publish lock metadata atomically. Where hard links don't exist (some synced folders, FAT drives), the contract is still published in one step, by a rename under the lock. The lock itself is then an exclusive create, so a crash in the middle of that write can leave an empty `killswitch.json.lock` to delete by hand. The lock records a process ID, so use a shared folder from one machine at a time. A lock is recovered only when its pid is dead. A live pid is never stolen, even if the lock is old. An empty or unreadable lock is left alone.
 
 ## Legacy v1 commands
 

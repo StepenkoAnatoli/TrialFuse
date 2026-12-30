@@ -8,10 +8,11 @@ import {
   effectiveBudget,
   FILE_NAME,
   filePath,
-  formatHours,
+  formatMinutes,
   hashContract,
   hashFile,
   loadState,
+  minutesFromStored,
   parseDate,
   fromCents,
   fromMinutes,
@@ -510,7 +511,7 @@ async function cmdLog(rest, flags, io) {
       throw new Error('No further spending until the frozen follow-up is approved via extend.');
     }
     await saveState(state, io.cwd);
-    io.stdout.write(`Logged ${formatHours(hours)}` + (usd ? ` and $${usd}` : '') + '.\n');
+    io.stdout.write(`Logged ${formatMinutes(minutes)}${minutes % 3 === 0 ? 'h' : ''}` + (usd ? ` and $${usd}` : '') + '.\n');
     return 0;
   });
 }
@@ -707,7 +708,7 @@ async function cmdExtend(flags, io) {
       throw new Error('extend needs at least one of --days, --deadline, --hours, or --usd.');
     }
     if (extra.hours > contract.maxExtendHours) {
-      throw new Error(`Extension hours cannot exceed the frozen max of ${Number(contract.maxExtendHours.toFixed(2))}.`);
+      throw new Error(`Extension hours cannot exceed the frozen max of ${formatMinutes(minutesFromStored(contract.maxExtendHours, 'maxExtendHours'))}.`);
     }
     if (extra.usd > contract.maxExtendUsd) {
       throw new Error(`Extension USD cannot exceed the frozen max of ${contract.maxExtendUsd}.`);
@@ -737,7 +738,7 @@ async function cmdExtend(flags, io) {
     await saveState(state, io.cwd);
     const budget = effectiveBudget(state);
     io.stdout.write(`Extended. Reason recorded: ${state.extension.reason}\n`);
-    io.stdout.write(`Budget now: hours ${budget.maxHours == null ? 'none' : Number(budget.maxHours.toFixed(2))}, USD ${budget.maxUsd ?? 'none'}, deadline ${budget.deadline ?? 'none'}.\n`);
+    io.stdout.write(`Budget now: hours ${budget.maxHours == null ? 'none' : formatMinutes(minutesFromStored(budget.maxHours, 'maxHours'))}, USD ${budget.maxUsd ?? 'none'}, deadline ${budget.deadline ?? 'none'}.\n`);
     return 0;
   });
 }

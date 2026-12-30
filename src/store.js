@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { link, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, link, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 export const FILE_NAME = 'killswitch.json';
@@ -37,6 +37,8 @@ export const V2_KEYS = [
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export const DECIMAL_PLACES = 6;
 const DECIMAL_SCALE = 10 ** DECIMAL_PLACES;
+// Up to here, minutes / 60 always converts back to the same minutes.
+const MAX_EXACT_MINUTES = 2 ** 50;
 
 export function filePath(cwd = process.cwd()) {
   return resolve(cwd, FILE_NAME);
@@ -126,11 +128,11 @@ export function parseHourMinutes(value, label) {
   if (value === true || value === false) throw new Error(`${label} needs a numeric value.`);
   const text = String(value).trim();
   const parts = /^(?:(0|[1-9]\d*)h)?(?:(0|[1-9]\d*)m)?$/.exec(text);
-  if (text && parts) {
-    const minutes = Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0);
-    if (!Number.isSafeInteger(minutes)) throw new Error(`${label} is outside the exact range.`);
-    return minutes;
-  }
+  if (text && parts) return storableMinutes(Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0), label);
+  return storableMinutes(decimalHourMinutes(text, label), label);
+}
+
+function decimalHourMinutes(text, label) {
   if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
     throw new Error(`${label} must be a non-negative decimal, or minutes such as 7m or 1h30m.`);
   }
@@ -145,6 +147,14 @@ export function parseHourMinutes(value, label) {
   return minutes / denom;
 }
 
+// Never accept minutes that would come back different from the stored hours.
+function storableMinutes(minutes, label) {
+  if (minutes > MAX_EXACT_MINUTES) {
+    throw new Error(`${label} is too large to store exactly.`);
+  }
+  return minutes;
+}
+
 export function centsFromStored(value, label) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     throw new Error(`${FILE_NAME} has invalid ${label}.`);
@@ -157,13 +167,22 @@ export function centsFromStored(value, label) {
   }
 }
 
-// Stored hours are always minutes / 60, so the only valid values are the ones
-// that division gives back exactly. 7 minutes is stored as 0.11666666666666667.
+// Stored hours are minutes / 60, so a valid value is one that division gives
+// back exactly: 7 minutes is stored as 0.11666666666666667. Earlier versions
+// also accepted larger amounts than are exact; those files stay readable.
 export function minutesFromStored(value, label) {
-  const minutes = typeof value === 'number' ? Math.round(value * 60) : NaN;
-  if (!Number.isSafeInteger(minutes) || minutes < 0 || fromMinutes(minutes) !== value) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     throw new Error(`${FILE_NAME} has invalid ${label}.`);
   }
+  const minutes = Math.round(value * 60);
+  if (minutes > MAX_EXACT_MINUTES) {
+    try {
+      return decimalHourMinutes(decimalText(value), label);
+    } catch {
+      throw new Error(`${FILE_NAME} has invalid ${label}.`);
+    }
+  }
+  if (fromMinutes(minutes) !== value) throw new Error(`${FILE_NAME} has invalid ${label}.`);
   return minutes;
 }
 
@@ -180,9 +199,11 @@ export function fromMinutes(minutes) {
   return minutes / 60;
 }
 
-export function formatHours(hours) {
-  const minutes = minutesFromStored(hours, 'hours');
-  if (minutes % 3 === 0) return `${hours}h`;
+// Exact text for whole minutes. Multiples of 3 minutes keep the decimal hours
+// that earlier versions printed, because stored reasons contain that text.
+export function formatMinutes(minutes) {
+  if (minutes < 0) return `-${formatMinutes(-minutes)}`;
+  if (minutes % 3 === 0) return String(fromMinutes(minutes));
   const whole = Math.floor(minutes / 60);
   return `${whole ? `${whole}h` : ''}${minutes % 60}m`;
 }
@@ -211,22 +232,23 @@ async function readLock(path) {
   }
 }
 
-// Publish a complete file only if none exists yet. A hard link does this
-// atomically, but some places have no hard links (synced and network folders,
-// FAT/exFAT drives). There, an exclusive create still guarantees one winner.
-async function publishExclusive(path, body) {
+// Publish a complete file only if none exists yet. A hard link does this in one
+// step, but some places have no hard links (synced folders, FAT/exFAT drives).
+async function publishExclusive(path, body, fallback) {
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   await writeSynced(tmp, body, 'wx');
   try {
     await link(tmp, path);
   } catch (err) {
     if (err?.code === 'EEXIST') throw err;
-    await createExclusive(path, body);
+    await fallback(tmp);
   } finally {
     await unlink(tmp).catch(() => {});
   }
 }
 
+// Without hard links, the lock itself is an exclusive create: one winner, but a
+// crash before the write leaves an empty lock.
 async function createExclusive(path, body) {
   const handle = await open(path, 'wx');
   try {
@@ -262,7 +284,8 @@ export async function withLock(cwd, fn, stderr = process.stderr) {
   const started = Date.now();
   while (true) {
     try {
-      await publishExclusive(path, `${JSON.stringify(meta)}\n`);
+      const body = `${JSON.stringify(meta)}\n`;
+      await publishExclusive(path, body, () => createExclusive(path, body));
       try {
         return await fn();
       } finally {
@@ -562,7 +585,14 @@ export async function createState(state, cwd = process.cwd()) {
   if (state.version === 2) validateState(state);
   const path = filePath(cwd);
   const body = `${JSON.stringify(state, null, 2)}\n`;
-  await publishExclusive(path, body);
+  // The caller holds the lock, so checking and then renaming is safe here, and a
+  // crash never leaves an empty or partial contract.
+  await publishExclusive(path, body, async (tmp) => {
+    if (await access(path).then(() => true, () => false)) {
+      throw Object.assign(new Error(`${FILE_NAME} already exists.`), { code: 'EEXIST' });
+    }
+    await rename(tmp, path);
+  });
   return path;
 }
 
