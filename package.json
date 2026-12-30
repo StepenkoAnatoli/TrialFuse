@@ -1,0 +1,31 @@
+{
+  "name": "killswitch",
+  "version": "0.1.0",
+  "description": "Pre-register keep/drop criteria so a project does not drag on for weeks before being dropped.",
+  "type": "module",
+  "bin": {
+    "killswitch": "./bin/killswitch.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "PolyForm-Shield-1.0.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/StepenkoAnatoli/killswitch.git"
+  },
+  "keywords": [
+    "cli",
+    "kill-criteria",
+    "project-management"
+  ]
+}

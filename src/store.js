@@ -1,0 +1,598 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { link, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
+export const FILE_NAME = 'killswitch.json';
+export const LOCK_NAME = 'killswitch.json.lock';
+
+export const CONTRACT_KEYS = [
+  'project',
+  'question',
+  'proof',
+  'test',
+  'metric',
+  'direction',
+  'minGain',
+  'tooSmallGain',
+  'maxOverhead',
+  'aggregationReceipt',
+  'requireCost',
+  'minScore',
+  'maxScore',
+  'deadline',
+  'maxHours',
+  'maxUsd',
+  'maxExtendHours',
+  'maxExtendUsd',
+  'maxExtendDays',
+  'dropIf',
+];
+
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+export const DECIMAL_PLACES = 6;
+const DECIMAL_SCALE = 10 ** DECIMAL_PLACES;
+
+export function filePath(cwd = process.cwd()) {
+  return resolve(cwd, FILE_NAME);
+}
+
+export function lockPath(cwd = process.cwd()) {
+  return resolve(cwd, LOCK_NAME);
+}
+
+export function contractOf(contract) {
+  const frozen = {};
+  for (const key of CONTRACT_KEYS) {
+    frozen[key] = contract[key] ?? null;
+  }
+  return frozen;
+}
+
+export function hashContract(contract) {
+  return createHash('sha256').update(JSON.stringify(contractOf(contract))).digest('hex');
+}
+
+export function hashBytes(buf) {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+export async function hashFile(path) {
+  return hashBytes(await readFile(path));
+}
+
+function parseDecimalUnits(text, scale, label, unitName) {
+  if (typeof text !== 'string' || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
+    throw new Error(`${label} must be a non-negative decimal.`);
+  }
+  const [whole, frac = ''] = text.split('.');
+  if (frac.length > scale) {
+    throw new Error(`${label} supports only whole ${unitName}; '${text}' is too precise.`);
+  }
+  const padded = frac.padEnd(scale, '0');
+  return Number(whole) * (10 ** scale) + Number(padded || '0');
+}
+
+export function parseScaled(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (value === true || value === false) throw new Error(`${label} needs a numeric value.`);
+  const text = String(value).trim();
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
+    throw new Error(`${label} must be a finite decimal.`);
+  }
+  const negative = text.startsWith('-');
+  const raw = negative ? text.slice(1) : text;
+  const [whole, frac = ''] = raw.split('.');
+  if (frac.length > DECIMAL_PLACES) {
+    throw new Error(`${label} supports at most ${DECIMAL_PLACES} decimal places.`);
+  }
+  const units = Number(whole) * DECIMAL_SCALE + Number(frac.padEnd(DECIMAL_PLACES, '0') || '0');
+  return negative ? -units : units;
+}
+
+export function scaledFromStored(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+  try {
+    return parseScaled(decimalText(value), label);
+  } catch {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+}
+
+export function fromScaled(units) {
+  return units / DECIMAL_SCALE;
+}
+
+export function parseUsdCents(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (value === true || value === false) throw new Error(`${label} needs a numeric value.`);
+  return parseDecimalUnits(String(value).trim(), 2, label, 'cents');
+}
+
+export function parseHourMinutes(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (value === true || value === false) throw new Error(`${label} needs a numeric value.`);
+  const text = String(value).trim();
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
+    throw new Error(`${label} must be a non-negative decimal.`);
+  }
+  const [whole, frac = ''] = text.split('.');
+  const scale = frac.length;
+  const units = Number(whole) * (10 ** scale) + Number(frac || '0');
+  const minutes = units * 60;
+  const denom = 10 ** scale;
+  if (minutes % denom !== 0) {
+    throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise.`);
+  }
+  return minutes / denom;
+}
+
+export function centsFromStored(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+  const text = decimalText(value);
+  try {
+    return parseDecimalUnits(text, 2, label, 'cents');
+  } catch {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+}
+
+export function minutesFromStored(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+  try {
+    return parseHourMinutes(decimalText(value), label);
+  } catch {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+}
+
+function decimalText(value) {
+  if (Number.isInteger(value)) return String(value);
+  return String(value);
+}
+
+export function fromCents(cents) {
+  return cents / 100;
+}
+
+export function fromMinutes(minutes) {
+  return minutes / 60;
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readLock(path) {
+  try {
+    const raw = await readFile(path, 'utf8');
+    if (!raw.trim()) return { ok: false, raw };
+    const lock = JSON.parse(raw);
+    if (!lock || typeof lock !== 'object' || !Number.isInteger(lock.pid) || typeof lock.token !== 'string') {
+      return { ok: false, raw };
+    }
+    return { ok: true, lock, raw };
+  } catch {
+    return { ok: false, raw: null };
+  }
+}
+
+async function publishExclusive(path, body) {
+  const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  const handle = await open(tmp, 'wx');
+  try {
+    await handle.writeFile(body);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  try {
+    await link(tmp, path);
+  } finally {
+    await unlink(tmp).catch(() => {});
+  }
+}
+
+async function recoverDeadLock(path, stderr) {
+  const current = await readLock(path);
+  if (!current.ok) return false;
+  if (pidAlive(current.lock.pid)) return false;
+  const again = await readLock(path);
+  if (!again.ok || again.lock.token !== current.lock.token || again.lock.pid !== current.lock.pid) {
+    return false;
+  }
+  if (pidAlive(again.lock.pid)) return false;
+  await unlink(path).catch(() => {});
+  stderr.write(`Recovered stale ${LOCK_NAME}: pid ${current.lock.pid} is not running.\n`);
+  return true;
+}
+
+export async function withLock(cwd, fn, stderr = process.stderr) {
+  const path = lockPath(cwd);
+  const token = randomBytes(8).toString('hex');
+  const meta = { pid: process.pid, at: Date.now(), token };
+  const started = Date.now();
+  while (true) {
+    try {
+      await publishExclusive(path, `${JSON.stringify(meta)}\n`);
+      try {
+        return await fn();
+      } finally {
+        const held = await readLock(path);
+        if (held.ok && held.lock.pid === process.pid && held.lock.token === token) {
+          await unlink(path).catch(() => {});
+        }
+      }
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      if (await recoverDeadLock(path, stderr)) continue;
+      if (Date.now() - started > 5000) {
+        throw new Error(`Could not lock ${FILE_NAME}.`);
+      }
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    }
+  }
+}
+
+export async function loadState(cwd = process.cwd()) {
+  const path = filePath(cwd);
+  let raw;
+  try {
+    raw = await readFile(path, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      const error = new Error(`No ${FILE_NAME} in this directory. Run killswitch init first.`);
+      error.code = 'NO_FILE';
+      throw error;
+    }
+    throw err;
+  }
+
+  let state;
+  try {
+    state = JSON.parse(raw);
+  } catch {
+    throw new Error(`${FILE_NAME} is not valid JSON.`);
+  }
+
+  validateState(state);
+
+  const currentHash = hashContract(state.contract);
+  if (currentHash !== state.contractHash) {
+    const error = new Error(
+      'Frozen criteria were edited. check refuses to use changed criteria. Restore the original contract.',
+    );
+    error.code = 'EDITED';
+    throw error;
+  }
+
+  return { state, path };
+}
+
+function assertFiniteNumber(value, label, { min = null } = {}) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+  if (min != null && value < min) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+}
+
+function assertText(value, label) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+}
+
+function assertIso(value, label) {
+  if (typeof value !== 'string' || !ISO_RE.test(value) || Number.isNaN(Date.parse(value))) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+  if (new Date(value).toISOString() !== value) {
+    throw new Error(`${FILE_NAME} has invalid ${label}.`);
+  }
+}
+
+function assertMonotonic(times) {
+  for (let i = 1; i < times.length; i += 1) {
+    if (Date.parse(times[i]) < Date.parse(times[i - 1])) {
+      throw new Error(`${FILE_NAME} timestamps are not monotonic.`);
+    }
+  }
+}
+
+export function validateState(state) {
+  if (!state || typeof state !== 'object') {
+    throw new Error(`${FILE_NAME} is not a valid killswitch state.`);
+  }
+  if (state.version !== 1) throw new Error(`${FILE_NAME} has an unsupported version.`);
+  assertIso(state.createdAt, 'createdAt');
+  if (!state.contract || typeof state.contract !== 'object') {
+    throw new Error(`${FILE_NAME} is missing the frozen contract.`);
+  }
+  if (typeof state.contractHash !== 'string' || !/^[a-f0-9]{64}$/.test(state.contractHash)) {
+    throw new Error(`${FILE_NAME} is missing a frozen SHA-256. Refusing to regenerate it.`);
+  }
+
+  const c = state.contract;
+  for (const key of CONTRACT_KEYS) {
+    if (!(key in c)) throw new Error(`${FILE_NAME} contract is missing ${key}.`);
+  }
+  for (const key of ['project', 'question', 'proof', 'test', 'metric', 'aggregationReceipt', 'dropIf']) {
+    assertText(c[key], `contract.${key}`);
+  }
+  if (c.direction !== 'higher' && c.direction !== 'lower') {
+    throw new Error(`${FILE_NAME} has invalid contract.direction.`);
+  }
+  if (typeof c.requireCost !== 'boolean') {
+    throw new Error(`${FILE_NAME} has invalid contract.requireCost.`);
+  }
+  scaledFromStored(c.minGain, 'contract.minGain');
+  scaledFromStored(c.tooSmallGain, 'contract.tooSmallGain');
+  if (scaledFromStored(c.tooSmallGain, 'contract.tooSmallGain') < 0) {
+    throw new Error(`${FILE_NAME} has invalid contract.tooSmallGain.`);
+  }
+  scaledFromStored(c.maxOverhead, 'contract.maxOverhead');
+  if (scaledFromStored(c.maxOverhead, 'contract.maxOverhead') <= 0) {
+    throw new Error(`${FILE_NAME} has invalid contract.maxOverhead.`);
+  }
+  scaledFromStored(c.minScore, 'contract.minScore');
+  scaledFromStored(c.maxScore, 'contract.maxScore');
+  if (c.minScore >= c.maxScore) throw new Error(`${FILE_NAME} has invalid score range.`);
+  if (c.deadline != null && parseDate(c.deadline) == null) {
+    throw new Error(`${FILE_NAME} has invalid contract.deadline.`);
+  }
+  if (c.maxHours != null) minutesFromStored(c.maxHours, 'contract.maxHours');
+  if (c.maxHours === 0) throw new Error(`${FILE_NAME} has invalid contract.maxHours.`);
+  centsFromStored(c.maxUsd, 'contract.maxUsd');
+  minutesFromStored(c.maxExtendHours, 'contract.maxExtendHours');
+  centsFromStored(c.maxExtendUsd, 'contract.maxExtendUsd');
+  assertFiniteNumber(c.maxExtendDays, 'contract.maxExtendDays', { min: 0 });
+  if (!Number.isInteger(c.maxExtendDays)) throw new Error(`${FILE_NAME} has invalid contract.maxExtendDays.`);
+
+  if (!Array.isArray(state.spend) || !Array.isArray(state.results)) {
+    throw new Error(`${FILE_NAME} is missing spend or results.`);
+  }
+  if (state.results.length > 2) {
+    throw new Error(`${FILE_NAME} has more trials than the follow-up limit allows.`);
+  }
+
+  const timeline = [state.createdAt];
+  for (const [i, entry] of state.spend.entries()) {
+    if (!entry || typeof entry !== 'object') throw new Error(`${FILE_NAME} spend[${i}] is invalid.`);
+    assertIso(entry.at, `spend[${i}].at`);
+    minutesFromStored(entry.hours, `spend[${i}].hours`);
+    centsFromStored(entry.usd, `spend[${i}].usd`);
+    if (typeof entry.note !== 'string') throw new Error(`${FILE_NAME} spend[${i}].note is invalid.`);
+    timeline.push(entry.at);
+  }
+  for (const [i, entry] of state.results.entries()) {
+    if (!entry || typeof entry !== 'object') throw new Error(`${FILE_NAME} results[${i}] is invalid.`);
+    assertIso(entry.at, `results[${i}].at`);
+    assertText(entry.note, `results[${i}].note`);
+    minutesFromStored(entry.spendHours, `results[${i}].spendHours`);
+    centsFromStored(entry.spendUsd, `results[${i}].spendUsd`);
+    if (entry.outcome !== 'fail' && entry.outcome !== 'scored') {
+      throw new Error(`${FILE_NAME} results[${i}].outcome is invalid.`);
+    }
+    if (entry.aggregationReceipt !== c.aggregationReceipt) {
+      throw new Error(`${FILE_NAME} results[${i}] aggregation receipt does not match the frozen contract.`);
+    }
+    if (entry.outcome === 'scored') {
+      scaledFromStored(entry.baseline, `results[${i}].baseline`);
+      scaledFromStored(entry.withIt, `results[${i}].withIt`);
+      scaledFromStored(entry.baselineTime, `results[${i}].baselineTime`);
+      scaledFromStored(entry.withItTime, `results[${i}].withItTime`);
+      if (scaledFromStored(entry.withItTime, `results[${i}].withItTime`) < 0) {
+        throw new Error(`${FILE_NAME} results[${i}].withItTime is invalid.`);
+      }
+      if (entry.baselineTime <= 0) throw new Error(`${FILE_NAME} results[${i}] has an undefined time ratio.`);
+      if (entry.baseline < c.minScore || entry.baseline > c.maxScore || entry.withIt < c.minScore || entry.withIt > c.maxScore) {
+        throw new Error(`${FILE_NAME} results[${i}] score is out of range.`);
+      }
+      if (entry.used !== 'yes' && entry.used !== 'no') {
+        throw new Error(`${FILE_NAME} results[${i}].used is invalid.`);
+      }
+      const hasBaseUsd = entry.baselineUsd != null;
+      const hasWithUsd = entry.withItUsd != null;
+      if (hasBaseUsd !== hasWithUsd) throw new Error(`${FILE_NAME} results[${i}] has an incomplete cost pair.`);
+      if (hasBaseUsd) {
+        centsFromStored(entry.baselineUsd, `results[${i}].baselineUsd`);
+        centsFromStored(entry.withItUsd, `results[${i}].withItUsd`);
+      }
+      if (entry.evidence != null) {
+        if (!entry.evidence || typeof entry.evidence !== 'object') {
+          throw new Error(`${FILE_NAME} results[${i}].evidence is invalid.`);
+        }
+        assertText(entry.evidence.path, `results[${i}].evidence.path`);
+        if (typeof entry.evidence.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.evidence.sha256)) {
+          throw new Error(`${FILE_NAME} results[${i}].evidence.sha256 is invalid.`);
+        }
+      }
+    }
+    if (entry.frozenVerdict != null) {
+      if (entry.frozenVerdict !== 'INCONCLUSIVE' && entry.frozenVerdict !== 'KEEP' && entry.frozenVerdict !== 'DROP') {
+        throw new Error(`${FILE_NAME} results[${i}].frozenVerdict is invalid.`);
+      }
+      assertText(entry.frozenReason, `results[${i}].frozenReason`);
+    }
+    timeline.push(entry.at);
+  }
+
+  if (state.extension != null) {
+    const ext = state.extension;
+    if (!ext || typeof ext !== 'object') throw new Error(`${FILE_NAME} has an invalid extension record.`);
+    assertIso(ext.at, 'extension.at');
+    assertText(ext.reason, 'extension.reason');
+    minutesFromStored(ext.hours, 'extension.hours');
+    centsFromStored(ext.usd, 'extension.usd');
+    assertFiniteNumber(ext.days, 'extension.days', { min: 0 });
+    if (!Number.isInteger(ext.days)) throw new Error(`${FILE_NAME} has invalid extension.days.`);
+    if (ext.deadline != null && parseDate(ext.deadline) == null) {
+      throw new Error(`${FILE_NAME} has invalid extension.deadline.`);
+    }
+    if (ext.hours > c.maxExtendHours || ext.usd > c.maxExtendUsd || ext.days > c.maxExtendDays) {
+      throw new Error(`${FILE_NAME} extension exceeds the frozen limits.`);
+    }
+    if (c.deadline && ext.deadline) {
+      const added = daysBetween(c.deadline, ext.deadline);
+      if (added < 0 || added > c.maxExtendDays) {
+        throw new Error(`${FILE_NAME} extension deadline exceeds the frozen limits.`);
+      }
+    }
+    if (!c.deadline && ext.deadline && ext.days > c.maxExtendDays) {
+      throw new Error(`${FILE_NAME} extension deadline exceeds the frozen limits.`);
+    }
+    if (state.results[0] && state.results[0].frozenVerdict !== 'INCONCLUSIVE') {
+      throw new Error(`${FILE_NAME} extension is missing a frozen first-trial classification.`);
+    }
+    timeline.push(ext.at);
+  } else if (state.results[0]?.frozenVerdict) {
+    throw new Error(`${FILE_NAME} has a frozen trial classification without an extension.`);
+  }
+
+  if (state.decision != null) {
+    const decision = state.decision;
+    if (!decision || typeof decision !== 'object') {
+      throw new Error(`${FILE_NAME} has an invalid decision record.`);
+    }
+    if (decision.verdict !== 'KEEP' && decision.verdict !== 'DROP') {
+      throw new Error(`${FILE_NAME} decision.verdict is invalid.`);
+    }
+    assertIso(decision.at, 'decision.at');
+    assertText(decision.reason, 'decision.reason');
+    timeline.push(decision.at);
+  }
+
+  const ordered = [...timeline].sort((a, b) => Date.parse(a) - Date.parse(b));
+  if (ordered[0] !== state.createdAt && Date.parse(ordered[0]) < Date.parse(state.createdAt)) {
+    throw new Error(`${FILE_NAME} timestamps are not monotonic.`);
+  }
+  assertMonotonic(ordered);
+}
+
+async function writeSynced(path, body, flag = 'w') {
+  const handle = await open(path, flag);
+  try {
+    await handle.writeFile(body);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function saveState(state, cwd = process.cwd()) {
+  const path = filePath(cwd);
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  const body = `${JSON.stringify(state, null, 2)}\n`;
+  await writeSynced(tmp, body, 'wx');
+  await rename(tmp, path);
+  return path;
+}
+
+export async function createState(state, cwd = process.cwd()) {
+  const path = filePath(cwd);
+  const body = `${JSON.stringify(state, null, 2)}\n`;
+  await publishExclusive(path, body);
+  return path;
+}
+
+export function effectiveBudget(state) {
+  const contract = state.contract;
+  const extra = state.extension ?? {};
+  return {
+    deadline: extra.deadline ?? contract.deadline,
+    maxHours: contract.maxHours == null && !extra.hours
+      ? contract.maxHours
+      : fromMinutes(minutesFromStored(contract.maxHours ?? 0, 'hours') + minutesFromStored(extra.hours ?? 0, 'hours')),
+    maxUsd: fromCents(centsFromStored(contract.maxUsd ?? 0, 'usd') + centsFromStored(extra.usd ?? 0, 'usd')),
+  };
+}
+
+export function todayISO(now = new Date()) {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function parseDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    return null;
+  }
+  return value;
+}
+
+export function addDays(isoDate, days) {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + days);
+  return todayISO(date);
+}
+
+export function daysBetween(fromISO, toISO) {
+  const [fy, fm, fd] = fromISO.split('-').map(Number);
+  const [ty, tm, td] = toISO.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+}
+
+const NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+
+export function parseNumber(value, label) {
+  if (value === undefined || value === null || value === '') return null;
+  if (value === true || value === false) {
+    throw new Error(`${label} needs a numeric value.`);
+  }
+  const text = String(value).trim();
+  if (!NUMBER_RE.test(text)) {
+    throw new Error(`${label} must be a finite number.`);
+  }
+  const n = Number(text);
+  if (!Number.isFinite(n)) {
+    throw new Error(`${label} must be a finite number.`);
+  }
+  return n;
+}
+
+export function parseNonNegativeNumber(value, label) {
+  const n = parseNumber(value, label);
+  if (n == null) return null;
+  if (n < 0) throw new Error(`${label} must be a number >= 0.`);
+  return n;
+}
+
+export function totals(spend) {
+  return spend.reduce(
+    (sum, entry) => {
+      const minutes = sum.minutes + minutesFromStored(entry.hours, 'spend.hours');
+      const cents = sum.cents + centsFromStored(entry.usd, 'spend.usd');
+      return {
+        hours: fromMinutes(minutes),
+        usd: fromCents(cents),
+        minutes,
+        cents,
+      };
+    },
+    { hours: 0, usd: 0, minutes: 0, cents: 0 },
+  );
+}
