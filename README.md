@@ -74,6 +74,12 @@ A result reports **VALID** or **INVALID** with a reason, separately from the che
 
 See the [approved design](docs/validity-first-decision.md), [implementation decisions](docs/DECISIONS.md), and [first eight real-use trials](docs/field-trial-blood-2026-12-30.md) and [50-trial follow-up](docs/field-trial-blood-50.md).
 
+### Avoid easy KEEP decisions
+
+For contributions to existing issues, decide what *materially new, useful evidence* would justify the next investment before testing. A repeat of an already established fact is not automatically a win. Use the [worked bounded contribution trial](docs/contribution-trial-template.md) for a binary novelty rubric, passing controls, and separate KEEP/DROP/PARK examples. The owner judges novelty; no new scoring machinery is required.
+
+When using `--evidence`, the hash covers only the selected file, not files or URLs mentioned in its text. Include actual relevant output in one evidence file, hash a retained archive, or independently verify each referenced file against a manifest. A verified hash does not establish that a claim is true.
+
 ### Reading exact guardrails
 
 `check` displays time and cost comparisons separately using the exact measured operands and frozen limits, including zero-baseline and absolute-cap cases. The receipt retains the original stored reasons and also provides a derived `display` object for presentation. Previously recorded reasons may contain rounded ratios; they remain untouched and verified for historical compatibility. The displayed comparisons do not alter any verdict.
