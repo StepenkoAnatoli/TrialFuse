@@ -8,6 +8,7 @@ import {
   effectiveBudget,
   FILE_NAME,
   filePath,
+  formatHours,
   hashContract,
   hashFile,
   loadState,
@@ -33,7 +34,7 @@ const HELP = `killswitch — decide early whether to keep or drop a project
 
 Usage:
   killswitch init [flags]
-  killswitch log <hours> [--usd N] [--note TEXT]
+  killswitch log <hours> [--usd N] [--note TEXT]   (hours: 0.5, 7m or 1h30m)
   killswitch result --baseline N --with-it N --baseline-time N --with-it-time N --used yes|no --note TEXT [options]
   killswitch result fail --note TEXT
   killswitch check
@@ -252,6 +253,7 @@ async function collectInitAnswers(flags, io) {
     maxExtendUsd: flags.maxExtendUsd,
     maxExtendDays: flags.maxExtendDays,
     dropIf: flags.dropIf,
+    version: flags.version,
     ...(flags.version === '2' ? Object.fromEntries(V2_INIT_FLAGS.map(key => [key, flags[key]])) : {}),
   };
 
@@ -273,36 +275,55 @@ async function collectInitAnswers(flags, io) {
 
   if (!interactive) return needed;
 
+  // Stop before the questions, not after them. cmdInit checks again under the lock.
+  if (await access(filePath(io.cwd)).then(() => true, () => false)) {
+    throw new Error(`${FILE_NAME} already exists. Criteria are frozen at init.`);
+  }
+  // Flags given beside the prompts are checked first, before anything is typed.
+  for (const [key, check] of Object.entries(ANSWER_CHECKS)) {
+    if (hasText(needed[key])) check(needed[key], needed);
+  }
+
   const rl = createInterface({ input: io.stdin, output: io.stdout });
+  const prompt = async (key, label, optional = false) => {
+    needed[key] = await ask(rl, io, label, needed[key], {
+      optional, check: (answer) => ANSWER_CHECKS[key]?.(answer, needed),
+    });
+  };
   try {
-    needed.project = await ask(rl, 'Project name', needed.project);
-    needed.question = await ask(rl, 'One-sentence question being tested', needed.question);
-    needed.proof = await ask(rl, 'The one result that would prove this is worth continuing', needed.proof);
-    needed.test = await ask(rl, 'Cheapest test of that proof', needed.test);
-    needed.metric = await ask(rl, 'Metric name', needed.metric);
-    needed.direction = await ask(rl, 'Metric direction (higher or lower is better)', needed.direction);
-    needed.minGain = await ask(rl, 'Minimum gain that counts (example: 15)', needed.minGain);
-    needed.tooSmall = await ask(rl, 'Gain at or below this is too small (example: 5)', needed.tooSmall);
-    needed.maxOverhead = await ask(rl, 'Maximum overhead ratio (example: 1.5)', needed.maxOverhead);
-    needed.aggregation = await ask(rl, 'How the external time/cost numbers were aggregated', needed.aggregation);
-    needed.requireCost = await ask(rl, 'Require a cost pair? (yes or no)', needed.requireCost);
-    needed.minScore = await ask(rl, 'Minimum possible score (empty for 0)', needed.minScore, { optional: true });
-    needed.maxScore = await ask(rl, 'Maximum possible score on the metric', needed.maxScore);
-    needed.deadline = await ask(rl, 'Deadline (YYYY-MM-DD, empty to skip)', needed.deadline, { optional: true });
-    needed.maxHours = await ask(rl, 'Max hours (empty to skip)', needed.maxHours, { optional: true });
-    needed.maxUsd = await ask(rl, 'Max money budget (USD)', needed.maxUsd);
-    needed.maxExtendHours = await ask(rl, 'Max extra hours the one follow-up may add', needed.maxExtendHours);
-    needed.maxExtendUsd = await ask(rl, 'Max extra USD the one follow-up may add', needed.maxExtendUsd);
-    needed.maxExtendDays = await ask(rl, 'Max extra days the one follow-up may add', needed.maxExtendDays);
-    needed.dropIf = await ask(rl, 'Drop condition', needed.dropIf);
+    await prompt('project', 'Project name');
+    await prompt('question', 'One-sentence question being tested');
+    await prompt('proof', 'The one result that would prove this is worth continuing');
+    await prompt('test', 'Cheapest test of that proof');
+    await prompt('metric', 'Metric name');
+    await prompt('direction', 'Metric direction (higher or lower is better)');
+    await prompt('minGain', 'Minimum gain that counts (example: 15)');
+    await prompt('tooSmall', 'Gain at or below this is too small (example: 5)');
+    await prompt('maxOverhead', 'Maximum overhead ratio (example: 1.5)');
+    await prompt('aggregation', 'How the external time/cost numbers were aggregated');
+    await prompt('requireCost', 'Require a cost pair? (yes or no)');
+    await prompt('minScore', 'Minimum possible score (empty for 0)', true);
+    await prompt('maxScore', 'Maximum possible score on the metric');
+    await prompt('deadline', 'Deadline (YYYY-MM-DD, empty to skip)', true);
+    if (hasText(needed.deadline)) await prompt('maxHours', 'Max hours (empty to skip)', true);
+    else await prompt('maxHours', 'Max hours (needed without a deadline)');
+    await prompt('maxUsd', 'Max money budget (USD)');
+    await prompt('maxExtendHours', 'Max extra hours the one follow-up may add');
+    await prompt('maxExtendUsd', 'Max extra USD the one follow-up may add');
+    await prompt('maxExtendDays', 'Max extra days the one follow-up may add');
+    await prompt('dropIf', 'Drop condition');
     if (flags.version === '2') {
-      for (const [key, label] of [
-        ['scope', 'Problem, user and use case'], ['baselineMethod', 'Baseline method'],
-        ['validityChecks', 'Validity checks'], ['opportunity', 'Eligible opportunity'],
-        ['minExposure', 'Minimum completed eligible exposure'], ['requireEvidence', 'Require evidence (yes/no)'],
-        ['followUp', 'Frozen follow-up eligibility (or none)'], ['reopenWhen', 'Reopening condition'],
-        ['nextInvestment', 'Next bounded investment if KEEP'],
-      ]) needed[key] = await ask(rl, label, needed[key]);
+      await prompt('dropMode', 'Gain too small, overhead too high: DROP on both, gain, overhead or either (empty for both)', true);
+      if (!hasText(needed.dropMode)) needed.dropMode = undefined;
+      await prompt('scope', 'Problem, user and use case');
+      await prompt('baselineMethod', 'Baseline method');
+      await prompt('validityChecks', 'Validity checks');
+      await prompt('opportunity', 'Eligible opportunity');
+      await prompt('minExposure', 'Minimum completed eligible exposure');
+      await prompt('requireEvidence', 'Require evidence (yes/no)');
+      await prompt('followUp', 'Frozen follow-up eligibility (or none)');
+      await prompt('reopenWhen', 'Reopening condition');
+      await prompt('nextInvestment', 'Next bounded investment if KEEP');
     }
   } finally {
     rl.close();
@@ -310,12 +331,66 @@ async function collectInitAnswers(flags, io) {
   return needed;
 }
 
-async function ask(rl, label, preset, { optional = false } = {}) {
+// A bad answer is asked again on the spot. Otherwise one typo is reported only
+// after the last prompt, and every answer is lost.
+async function ask(rl, io, label, preset, { optional = false, check } = {}) {
   if (hasText(preset)) return String(preset);
-  const answer = (await rl.question(`${label}: `)).trim();
-  if (!answer && !optional) throw new Error(`${label} is required.`);
-  return answer;
+  while (true) {
+    const answer = (await rl.question(`${label}: `)).trim();
+    if (!answer && optional) return answer;
+    try {
+      if (!answer) throw new Error(`${label} is required.`);
+      check(answer);
+      return answer;
+    } catch (err) {
+      io.stdout.write(`${err.message} Try again.\n`);
+    }
+  }
 }
+
+function oneOf(label, choices) {
+  return (value) => {
+    if (!choices.includes(String(value).trim().toLowerCase())) throw new Error(`${label} must be ${choices.join(' or ')}.`);
+  };
+}
+
+// Early checks for the prompts. normalizeContract and normalizeV2Contract stay
+// the authority on what may be frozen.
+const ANSWER_CHECKS = {
+  direction: oneOf('Direction', ['higher', 'lower']),
+  minGain: (v) => { if (parseScaled(v, 'Minimum gain') <= 0) throw new Error('Minimum gain must be greater than 0.'); },
+  tooSmall: (v, a) => {
+    const units = parseScaled(v, 'Too-small gain');
+    if (units < 0) throw new Error('Too-small gain must be >= 0.');
+    if (hasText(a.minGain) && units > parseScaled(a.minGain, 'Minimum gain')) throw new Error('Too-small gain cannot exceed minimum gain.');
+  },
+  maxOverhead: (v) => { if (parseScaled(v, 'Max overhead') <= 0) throw new Error('Max overhead must be greater than 0.'); },
+  requireCost: oneOf('Require cost', ['yes', 'no']),
+  minScore: (v) => { parseScaled(v, 'Min score'); },
+  maxScore: (v, a) => {
+    const range = parseScaled(v, 'Max score') - (hasText(a.minScore) ? parseScaled(a.minScore, 'Min score') : 0);
+    if (range <= 0) throw new Error('Min score must be less than max score.');
+    if (a.version === '2' && hasText(a.minGain) && parseScaled(a.minGain, 'Minimum gain') > range) throw new Error('Minimum gain exceeds the exact score range.');
+  },
+  deadline: (v) => { if (!parseDate(String(v).trim())) throw new Error('Deadline must be YYYY-MM-DD.'); },
+  maxHours: (v) => { if (!parseHourMinutes(v, 'Max hours')) throw new Error('Max hours must be greater than 0.'); },
+  maxUsd: (v) => { parseUsdCents(v, 'Max USD'); },
+  maxExtendHours: (v) => { parseHourMinutes(v, 'Max extend hours'); },
+  maxExtendUsd: (v) => { parseUsdCents(v, 'Max extend USD'); },
+  maxExtendDays: (v, a) => {
+    const days = parseNonNegativeNumber(v, 'Max extend days');
+    if (a.version === '2' && !Number.isSafeInteger(days)) throw new Error('Max extend days must be an integer.');
+  },
+  dropMode: (v, a) => {
+    if (!['both', 'gain', 'overhead', 'either'].includes(v)) throw new Error('Drop mode must be both, gain, overhead, or either.');
+    if (['gain', 'either'].includes(v) && hasText(a.tooSmall) && hasText(a.minGain) &&
+        parseScaled(a.tooSmall, 'Too-small gain') >= parseScaled(a.minGain, 'Minimum gain')) {
+      throw new Error('Gain-only DROP and KEEP thresholds must not overlap.');
+    }
+  },
+  minExposure: (v) => { integerFlag(v, 'Minimum completed exposure', 1); },
+  requireEvidence: oneOf('Require evidence', ['yes', 'no']),
+};
 
 function hasText(value) {
   return value !== undefined && value !== null && value !== true && String(value).trim() !== '';
@@ -423,7 +498,7 @@ async function cmdLog(rest, flags, io) {
       throw new Error('No further spending until the frozen follow-up is approved via extend.');
     }
     await saveState(state, io.cwd);
-    io.stdout.write(`Logged ${hours}h` + (usd ? ` and $${usd}` : '') + '.\n');
+    io.stdout.write(`Logged ${formatHours(hours)}` + (usd ? ` and $${usd}` : '') + '.\n');
     return 0;
   });
 }
@@ -620,7 +695,7 @@ async function cmdExtend(flags, io) {
       throw new Error('extend needs at least one of --days, --deadline, --hours, or --usd.');
     }
     if (extra.hours > contract.maxExtendHours) {
-      throw new Error(`Extension hours cannot exceed the frozen max of ${contract.maxExtendHours}.`);
+      throw new Error(`Extension hours cannot exceed the frozen max of ${Number(contract.maxExtendHours.toFixed(2))}.`);
     }
     if (extra.usd > contract.maxExtendUsd) {
       throw new Error(`Extension USD cannot exceed the frozen max of ${contract.maxExtendUsd}.`);
@@ -650,7 +725,7 @@ async function cmdExtend(flags, io) {
     await saveState(state, io.cwd);
     const budget = effectiveBudget(state);
     io.stdout.write(`Extended. Reason recorded: ${state.extension.reason}\n`);
-    io.stdout.write(`Budget now: hours ${budget.maxHours ?? 'none'}, USD ${budget.maxUsd ?? 'none'}, deadline ${budget.deadline ?? 'none'}.\n`);
+    io.stdout.write(`Budget now: hours ${budget.maxHours == null ? 'none' : Number(budget.maxHours.toFixed(2))}, USD ${budget.maxUsd ?? 'none'}, deadline ${budget.deadline ?? 'none'}.\n`);
     return 0;
   });
 }

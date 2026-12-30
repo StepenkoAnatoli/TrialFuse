@@ -119,12 +119,20 @@ export function parseUsdCents(value, label) {
   return parseDecimalUnits(String(value).trim(), 2, label, 'cents');
 }
 
+// Hours as a decimal (0.5), or hours and minutes (7m, 2h, 1h30m). Only multiples
+// of 3 minutes are finite decimal hours, so the second form covers the rest.
 export function parseHourMinutes(value, label) {
   if (value === undefined || value === null || value === '') return null;
   if (value === true || value === false) throw new Error(`${label} needs a numeric value.`);
   const text = String(value).trim();
+  const parts = /^(?:(0|[1-9]\d*)h)?(?:(0|[1-9]\d*)m)?$/.exec(text);
+  if (text && parts) {
+    const minutes = Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0);
+    if (!Number.isSafeInteger(minutes)) throw new Error(`${label} is outside the exact range.`);
+    return minutes;
+  }
   if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
-    throw new Error(`${label} must be a non-negative decimal.`);
+    throw new Error(`${label} must be a non-negative decimal, or minutes such as 7m or 1h30m.`);
   }
   const [whole, frac = ''] = text.split('.');
   const scale = frac.length;
@@ -132,7 +140,7 @@ export function parseHourMinutes(value, label) {
   const minutes = units * 60;
   const denom = 10 ** scale;
   if (minutes % denom !== 0) {
-    throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise.`);
+    throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise. Write minutes as 7m or 1h30m.`);
   }
   return minutes / denom;
 }
@@ -149,15 +157,14 @@ export function centsFromStored(value, label) {
   }
 }
 
+// Stored hours are always minutes / 60, so the only valid values are the ones
+// that division gives back exactly. 7 minutes is stored as 0.11666666666666667.
 export function minutesFromStored(value, label) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+  const minutes = typeof value === 'number' ? Math.round(value * 60) : NaN;
+  if (!Number.isSafeInteger(minutes) || minutes < 0 || fromMinutes(minutes) !== value) {
     throw new Error(`${FILE_NAME} has invalid ${label}.`);
   }
-  try {
-    return parseHourMinutes(decimalText(value), label);
-  } catch {
-    throw new Error(`${FILE_NAME} has invalid ${label}.`);
-  }
+  return minutes;
 }
 
 function decimalText(value) {
@@ -171,6 +178,13 @@ export function fromCents(cents) {
 
 export function fromMinutes(minutes) {
   return minutes / 60;
+}
+
+export function formatHours(hours) {
+  const minutes = minutesFromStored(hours, 'hours');
+  if (minutes % 3 === 0) return `${hours}h`;
+  const whole = Math.floor(minutes / 60);
+  return `${whole ? `${whole}h` : ''}${minutes % 60}m`;
 }
 
 function pidAlive(pid) {
@@ -197,20 +211,34 @@ async function readLock(path) {
   }
 }
 
-async function publishExclusive(path, body) {
+// Publish a complete file only if none exists yet. A hard link does this
+// atomically, but some places have no hard links (synced and network folders,
+// FAT/exFAT drives). There, an exclusive create still guarantees one winner.
+export async function publishExclusive(path, body, { linkFile = link } = {}) {
   const tmp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
-  const handle = await open(tmp, 'wx');
+  await writeSynced(tmp, body, 'wx');
   try {
-    await handle.writeFile(body);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
-    await link(tmp, path);
+    await linkFile(tmp, path);
+  } catch (err) {
+    if (err?.code === 'EEXIST') throw err;
+    await createExclusive(path, body);
   } finally {
     await unlink(tmp).catch(() => {});
   }
+}
+
+async function createExclusive(path, body) {
+  const handle = await open(path, 'wx');
+  try {
+    await handle.writeFile(body);
+    await handle.sync();
+  } catch (err) {
+    // This process created the file, so it may remove its own partial write.
+    await handle.close().catch(() => {});
+    await unlink(path).catch(() => {});
+    throw err;
+  }
+  await handle.close();
 }
 
 async function recoverDeadLock(path, stderr) {
