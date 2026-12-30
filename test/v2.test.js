@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate, budgetOverrun } from '../src/verdict.js';
 
-const BIN = join(import.meta.dirname, '..', 'bin', 'killswitch.js');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'killswitch.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Does this improve useful work?',
   '--proof', '15 points at 1.5x', '--test', 'Matched trials', '--metric', 'points',
   '--direction', 'higher', '--min-gain', '15', '--too-small', '5', '--max-overhead', '1.5',
@@ -256,7 +257,7 @@ describe('validity-first v2 CLI', () => {
   });
 
   it('frozen gain-only negative bar can DROP zero value at reasonable overhead only with adequate exposure', async () => {
-    const init = [...INIT, '--drop-mode', 'gain', '--follow-up', 'none'];
+    const init = set(set(INIT, '--drop-mode', 'gain'), '--follow-up', 'none');
     ok(cwd, init); ok(cwd, CAL);
     ok(cwd, set(WIN, '--with-it', '70'));
     verdict(cwd, 'DROP', 1);
