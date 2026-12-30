@@ -316,7 +316,7 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd(), i
 
   const follow = state.extension
     ? ' Follow-up budget is in use.'
-    : ' One finite follow-up is allowed via killswitch extend.';
+    : ' One finite follow-up is allowed via trialfuse extend.';
   return finish('INCONCLUSIVE', 3, `${current.reason}${follow}`, {
     budget, growth, warnings, contract,
   });
@@ -327,23 +327,23 @@ export async function assertDecisionConsistent(state, cwd = process.cwd()) {
     for (const [i, r] of state.results.entries()) {
       const trial = classifyV2Trial(r, state, i);
       if (trial.validity !== r.observedValidity || trial.reason !== r.observedReason || trial.verdict !== r.observedVerdict) {
-        throw new Error('killswitch.json trial classification is not re-derivable from the records.');
+        throw new Error('trialfuse.json trial classification is not re-derivable from the records.');
       }
     }
     if (state.results.length === 2 && classifyV2Trial(state.results[0], state, 0).verdict !== 'INCONCLUSIVE') {
-      throw new Error('killswitch.json has a second result after a decisive first trial.');
+      throw new Error('trialfuse.json has a second result after a decisive first trial.');
     }
     if (state.extension) {
       const first = classifyV2Trial(state.results[0], state, 0);
       if (first.verdict !== 'INCONCLUSIVE' || state.results[0].frozenReason !== first.reason) {
-        throw new Error('killswitch.json extended a decisive or altered first trial.');
+        throw new Error('trialfuse.json extended a decisive or altered first trial.');
       }
     }
   }
   if (!state.decision) return;
   const derived = await evaluate(state, { cwd, ignoreDecision: true, ...(state.version === 2 ? { now: new Date(state.decision.at) } : {}) });
   if (derived.verdict !== state.decision.verdict || (state.version === 2 && derived.reason !== state.decision.reason)) {
-    throw new Error(`${'killswitch.json'} cached decision is not re-derivable from the records.`);
+    throw new Error(`${'trialfuse.json'} cached decision is not re-derivable from the records.`);
   }
 }
 
@@ -420,7 +420,7 @@ export function decisionDisplay(report, state) {
     for (const [oldText, newText] of variants) {
       for (const [prefix, suffix] of [
         ['', ''],
-        ['', ' One finite follow-up is allowed via killswitch extend.'],
+        ['', ' One finite follow-up is allowed via trialfuse extend.'],
         ['', ' Follow-up budget is in use.'],
         ['Second unsuccessful trial. ', ' Follow-up is exhausted.'],
       ]) {

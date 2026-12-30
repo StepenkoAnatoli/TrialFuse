@@ -1,13 +1,14 @@
 {
-  "name": "killswitch",
+  "name": "trialfuse",
   "version": "0.2.0",
   "description": "Freeze experiment criteria and decide KEEP, DROP or PARK before spending more.",
   "type": "module",
   "bin": {
-    "killswitch": "./bin/killswitch.js"
+    "trialfuse": "./bin/trialfuse.js"
   },
   "files": [
     "bin",
+    "assets",
     "src",
     "docs",
     "README.md",
@@ -22,7 +23,7 @@
   "license": "PolyForm-Shield-1.0.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/StepenkoAnatoli/killswitch.git"
+    "url": "git+https://github.com/StepenkoAnatoli/TrialFuse.git"
   },
   "keywords": [
     "cli",

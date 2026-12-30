@@ -31,21 +31,21 @@ import { assertDecisionConsistent, classifyV2Trial, decisionDisplay, evaluate, e
 
 export const EXIT_ERROR = 4;
 
-const HELP = `killswitch — decide early whether to keep or drop a project
+const HELP = `trialfuse — decide early whether to keep or drop a project
 
 Usage:
-  killswitch init [flags]
-  killswitch log <hours> [--usd N] [--note TEXT]   (hours: 0.5, 7m or 1h30m)
-  killswitch result --baseline N --with-it N --baseline-time N --with-it-time N --used yes|no --note TEXT [options]
-  killswitch result fail --note TEXT
-  killswitch check
-  killswitch calibrate --status pass|fail --note TEXT [--evidence FILE] (v2)
-  killswitch result invalid --validity-reason TEXT --assigned N --completed N --note TEXT (v2)
-  killswitch park --reason TEXT (v2)
-  killswitch receipt (v2)
-  killswitch audit --note TEXT [--evidence FILE] (v2; terminal only)
-  killswitch extend --reason TEXT [--days N] [--hours N] [--usd N] [--deadline YYYY-MM-DD]
-  killswitch help
+  trialfuse init [flags]
+  trialfuse log <hours> [--usd N] [--note TEXT]   (hours: 0.5, 7m or 1h30m)
+  trialfuse result --baseline N --with-it N --baseline-time N --with-it-time N --used yes|no --note TEXT [options]
+  trialfuse result fail --note TEXT
+  trialfuse check
+  trialfuse calibrate --status pass|fail --note TEXT [--evidence FILE] (v2)
+  trialfuse result invalid --validity-reason TEXT --assigned N --completed N --note TEXT (v2)
+  trialfuse park --reason TEXT (v2)
+  trialfuse receipt (v2)
+  trialfuse audit --note TEXT [--evidence FILE] (v2; terminal only)
+  trialfuse extend --reason TEXT [--days N] [--hours N] [--usd N] [--deadline YYYY-MM-DD]
+  trialfuse help
 
 result options:
   --baseline-usd N --with-it-usd N
@@ -179,7 +179,7 @@ function parseArgv(argv) {
   const flags = Object.create(null);
   for (const [name, value] of raw) {
     if (name !== 'help' && !allowed.split(' ').filter(Boolean).includes(name)) {
-      throw new Error(`Unknown flag for ${command || 'killswitch'}: --${name}.`);
+      throw new Error(`Unknown flag for ${command || 'trialfuse'}: --${name}.`);
     }
     if (name !== 'help' && (value === undefined || !value.trim())) {
       // Retain the familiar diagnostics for existing callers.
@@ -189,7 +189,7 @@ function parseArgv(argv) {
     flags[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
   }
   const positionalLimit = command === 'log' || command === 'result' ? 1 : 0;
-  if (rest.length > positionalLimit) throw new Error(`Unexpected positional arguments for ${command || 'killswitch'}.`);
+  if (rest.length > positionalLimit) throw new Error(`Unexpected positional arguments for ${command || 'trialfuse'}.`);
   return { command, flags, rest };
 }
 
@@ -489,7 +489,7 @@ function requiredText(value, label) {
 }
 
 async function cmdLog(rest, flags, io) {
-  if (rest.length < 1) throw new Error('Usage: killswitch log <hours> [--usd N] [--note TEXT]');
+  if (rest.length < 1) throw new Error('Usage: trialfuse log <hours> [--usd N] [--note TEXT]');
   const minutes = parseHourMinutes(rest[0], 'Hours');
   if (minutes == null || minutes <= 0) throw new Error('Hours must be greater than 0.');
   const hours = fromMinutes(minutes);
@@ -519,7 +519,7 @@ async function cmdLog(rest, flags, io) {
 async function cmdResult(rest, flags, io) {
   const outcome = rest[0] === 'fail' ? 'fail' : rest[0] === 'invalid' ? 'invalid' : 'scored';
   if (rest[0] && !['fail', 'invalid'].includes(rest[0])) {
-    throw new Error('Usage: killswitch result --baseline N --with-it N --used yes|no --note TEXT');
+    throw new Error('Usage: trialfuse result --baseline N --with-it N --used yes|no --note TEXT');
   }
   if (!hasText(flags.note)) throw new Error('result requires --note explaining the outcome.');
 
@@ -772,7 +772,7 @@ async function refuseIfFollowUpBlocked(state, io) {
   if (state.results.length === 0) return;
   const report = await evaluate(state, { cwd: io.cwd, allowAtCap: state.version === 2 });
   if (report.verdict === 'INCONCLUSIVE' && !state.extension) {
-    throw new Error('INCONCLUSIVE allows one follow-up only after killswitch extend.');
+    throw new Error('INCONCLUSIVE allows one follow-up only after trialfuse extend.');
   }
 }
 
@@ -814,7 +814,7 @@ async function normalizeV2FlagsOnly(flags, io) {
   if (flags.previous !== undefined || flags.reopenReason !== undefined) {
     const previous = resolve(io.cwd, requiredText(flags.previous, 'Previous contract file'));
     const reopenReason = requiredText(flags.reopenReason, 'Reopen reason (new evidence or different use case)');
-    if (basename(previous) !== FILE_NAME || dirname(previous) === resolve(io.cwd)) throw new Error('Use a prior killswitch.json in a distinct directory.');
+    if (basename(previous) !== FILE_NAME || dirname(previous) === resolve(io.cwd)) throw new Error('Use a prior trialfuse.json in a distinct directory.');
     const { state } = await loadState(dirname(previous));
     await assertDecisionConsistent(state, dirname(previous));
     if (!state.decision || !isTerminal(state.decision.verdict)) throw new Error('Previous contract must have a recorded terminal decision; run check there first.');

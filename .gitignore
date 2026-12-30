@@ -1,5 +1,10 @@
 node_modules/
+trialfuse.json
+trialfuse.json.lock
+trialfuse.json.*.tmp
+.DS_Store
+
+# Keep private contracts ignored until their files are renamed.
 killswitch.json
 killswitch.json.lock
 killswitch.json.*.tmp
-.DS_Store

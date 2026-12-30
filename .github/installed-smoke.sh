@@ -12,8 +12,8 @@ tarball="$(npm pack --silent --pack-destination "$tmp")"
 cd "$tmp"
 npm init --yes >/dev/null
 npm install --offline --ignore-scripts --no-audit --no-fund "./$tarball"
-npm exec --offline -- killswitch --help
-npm exec --offline -- killswitch init --version 2 \
+npm exec --offline -- trialfuse --help
+npm exec --offline -- trialfuse init --version 2 \
   --project Smoke --question 'Does the installed CLI work?' --proof 'A saved contract' \
   --test 'Run installed bin' --metric points --direction higher --min-gain 15 --too-small 5 \
   --max-overhead 1.5 --aggregation 'One pair' --require-cost no --max-score 100 \
@@ -23,7 +23,7 @@ npm exec --offline -- killswitch init --version 2 \
   --require-evidence no --follow-up none --reopen-when 'New evidence' --next-investment 'One hour'
 # TESTING is an intentional nonzero CLI code, so do not skip receipt.
 status=0
-npm exec --offline -- killswitch check || status=$?
+npm exec --offline -- trialfuse check || status=$?
 test "$status" -eq 2
-npm exec --offline -- killswitch receipt > receipt.json
+npm exec --offline -- trialfuse receipt > receipt.json
 node -e "const r = require('./receipt.json'); if (r.action !== 'TESTING' || r.actionIsPreview !== true) process.exit(1)"

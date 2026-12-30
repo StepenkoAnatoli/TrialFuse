@@ -2,8 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { access, link, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-export const FILE_NAME = 'killswitch.json';
-export const LOCK_NAME = 'killswitch.json.lock';
+export const FILE_NAME = 'trialfuse.json';
+export const LOCK_NAME = 'trialfuse.json.lock';
 
 export const CONTRACT_KEYS = [
   'project',
@@ -312,7 +312,7 @@ export async function loadState(cwd = process.cwd()) {
     raw = await readFile(path, 'utf8');
   } catch (err) {
     if (err && err.code === 'ENOENT') {
-      const error = new Error(`No ${FILE_NAME} in this directory. Run killswitch init first.`);
+      const error = new Error(`No ${FILE_NAME} in this directory. Run trialfuse init first.`);
       error.code = 'NO_FILE';
       throw error;
     }
@@ -374,7 +374,7 @@ function assertMonotonic(times) {
 
 export function validateState(state) {
   if (!state || typeof state !== 'object') {
-    throw new Error(`${FILE_NAME} is not a valid killswitch state.`);
+    throw new Error(`${FILE_NAME} is not a valid TrialFuse state.`);
   }
   if (state.version !== 1 && state.version !== 2) throw new Error(`${FILE_NAME} has an unsupported version.`);
   assertIso(state.createdAt, 'createdAt');

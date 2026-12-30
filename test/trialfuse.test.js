@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { hashContract } from '../src/store.js';
 import { evaluate } from '../src/verdict.js';
 
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'killswitch.js');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 
 const INIT = [
   'init',
@@ -81,14 +81,14 @@ function runAsync(cwd, args) {
 }
 
 async function readState(cwd) {
-  return JSON.parse(await readFile(join(cwd, 'killswitch.json'), 'utf8'));
+  return JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8'));
 }
 
-describe('killswitch', () => {
+describe('trialfuse', () => {
   let cwd;
 
   beforeEach(async () => {
-    cwd = await mkdtemp(join(tmpdir(), 'killswitch-'));
+    cwd = await mkdtemp(join(tmpdir(), 'trialfuse-'));
   });
 
   afterEach(async () => {
@@ -107,10 +107,10 @@ describe('killswitch', () => {
       const r = run(cwd, args);
       assert.equal(r.status, 4, JSON.stringify(args) + r.stdout + r.stderr);
       assert.match(r.stderr, /Unknown flag|Duplicate flag|needs a value|Unexpected positional/);
-      await assert.rejects(readFile(join(cwd, 'killswitch.json')), { code: 'ENOENT' });
+      await assert.rejects(readFile(join(cwd, 'trialfuse.json')), { code: 'ENOENT' });
     }
     assert.equal(run(cwd, INIT).status, 0);
-    const before = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    const before = await readFile(join(cwd, 'trialfuse.json'), 'utf8');
     for (const args of [
       ['log', '1', '--ussd', '10'],
       ['log', '1', '--usd', '1', '--usd=0'],
@@ -126,7 +126,7 @@ describe('killswitch', () => {
       const r = run(cwd, args);
       assert.equal(r.status, 4, JSON.stringify(args) + r.stdout + r.stderr);
       assert.match(r.stderr, /Unknown (?:flag|option)|Duplicate flag|needs a value|Unexpected positional/);
-      assert.equal(await readFile(join(cwd, 'killswitch.json'), 'utf8'), before);
+      assert.equal(await readFile(join(cwd, 'trialfuse.json'), 'utf8'), before);
     }
   });
 
@@ -225,7 +225,7 @@ describe('killswitch', () => {
 
     const state = await readState(cwd);
     state.contract.minGain = 3;
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
 
     const result = run(cwd, ['check']);
     assert.equal(result.status, 4);
@@ -237,7 +237,7 @@ describe('killswitch', () => {
     assert.equal(run(cwd, INIT).status, 0);
     const state = await readState(cwd);
     delete state.contractHash;
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
     const result = run(cwd, ['check']);
     assert.equal(result.status, 4);
     assert.match(result.stderr, /missing a frozen SHA-256/);
@@ -461,11 +461,11 @@ describe('killswitch', () => {
 
   it('returns error exit 4 for malformed state and ignores a leftover temp write', async () => {
     assert.equal(run(cwd, INIT).status, 0);
-    await writeFile(join(cwd, 'killswitch.json.interrupted.tmp'), '{not json');
+    await writeFile(join(cwd, 'trialfuse.json.interrupted.tmp'), '{not json');
     const stillOk = run(cwd, ['check']);
     assert.equal(stillOk.status, 2);
 
-    await writeFile(join(cwd, 'killswitch.json'), '{not json');
+    await writeFile(join(cwd, 'trialfuse.json'), '{not json');
     const bad = run(cwd, ['check']);
     assert.equal(bad.status, 4);
     assert.match(bad.stderr, /not valid JSON/);
@@ -571,7 +571,7 @@ describe('killswitch', () => {
     assert.equal(run(cwd, ['log', '1', '--usd', '6']).status, 0);
     const state = await readState(cwd);
     state.spend[0].usd = 'oops';
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
 
     const recorded = run(cwd, WIN);
     assert.equal(recorded.status, 4);
@@ -594,18 +594,18 @@ describe('killswitch', () => {
 
   it('recovers a stale lock whose pid is dead', async () => {
     assert.equal(run(cwd, INIT).status, 0);
-    await writeFile(join(cwd, 'killswitch.json.lock'), JSON.stringify({ pid: 999999, at: Date.now() - 1000, token: 'dead' }));
+    await writeFile(join(cwd, 'trialfuse.json.lock'), JSON.stringify({ pid: 999999, at: Date.now() - 1000, token: 'dead' }));
     const result = run(cwd, ['check']);
     assert.equal(result.status, 2, result.stdout + result.stderr);
-    assert.match(result.stderr, /Recovered stale killswitch.json.lock/);
+    assert.match(result.stderr, /Recovered stale trialfuse.json.lock/);
   });
 
   it('keeps the last good state when a writer is killed mid-write', async () => {
     assert.equal(run(cwd, INIT).status, 0);
-    const before = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    const before = await readFile(join(cwd, 'trialfuse.json'), 'utf8');
     const child = spawn(process.execPath, ['-e', `
       const fs = require('fs');
-      fs.writeFileSync('killswitch.json.partial.tmp', '{not finished');
+      fs.writeFileSync('trialfuse.json.partial.tmp', '{not finished');
       fs.writeFileSync('ready', '1');
       setInterval(() => {}, 1000);
     `], { cwd });
@@ -620,7 +620,7 @@ describe('killswitch', () => {
     }
     child.kill('SIGKILL');
     await new Promise((resolve) => child.on('close', resolve));
-    const after = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    const after = await readFile(join(cwd, 'trialfuse.json'), 'utf8');
     assert.equal(after, before);
     const result = run(cwd, ['check']);
     assert.equal(result.status, 2, result.stdout + result.stderr);
@@ -647,39 +647,39 @@ describe('killswitch', () => {
 
     let state = await readState(cwd);
     state.results.push(state.results[0], state.results[0]);
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
     let result = run(cwd, ['check']);
     assert.equal(result.status, 4);
     assert.doesNotMatch(result.stdout, /^KEEP$/m);
 
     state = await readState(cwd);
     // rewrite a clean keep file then mutate each case from a fresh init below
-    await rm(join(cwd, 'killswitch.json'));
+    await rm(join(cwd, 'trialfuse.json'));
     assert.equal(run(cwd, INIT).status, 0);
     state = await readState(cwd);
     state.decision = { verdict: 'KEEP', at: new Date().toISOString(), reason: 'cached' };
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
     result = run(cwd, ['check']);
     assert.equal(result.status, 4);
     assert.match(result.stderr, /not re-derivable|monotonic|invalid/);
     assert.doesNotMatch(result.stdout, /^KEEP$/m);
 
-    await rm(join(cwd, 'killswitch.json'));
+    await rm(join(cwd, 'trialfuse.json'));
     assert.equal(run(cwd, INIT).status, 0);
     assert.equal(run(cwd, WIN).status, 0);
     state = await readState(cwd);
     state.results[0].at = 'yesterday';
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
     result = run(cwd, ['check']);
     assert.equal(result.status, 4);
     assert.match(result.stderr, /invalid results\[0\]\.at/);
 
-    await rm(join(cwd, 'killswitch.json'));
+    await rm(join(cwd, 'trialfuse.json'));
     assert.equal(run(cwd, INIT).status, 0);
     assert.equal(run(cwd, WIN).status, 0);
     state = await readState(cwd);
     state.results[0].aggregationReceipt = 'changed';
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
     result = run(cwd, ['check']);
     assert.equal(result.status, 4);
     assert.match(result.stderr, /aggregation receipt/);
@@ -692,7 +692,7 @@ describe('killswitch', () => {
     assert.equal(run(cwd, ['extend', '--reason', 'one day', '--days', '1']).status, 0);
     const state = await readState(cwd);
     state.extension.deadline = '2099-01-01';
-    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(state, null, 2)}\n`);
     const result = run(cwd, ['check']);
     assert.equal(result.status, 4);
     assert.match(result.stderr, /extension deadline exceeds/);
@@ -716,28 +716,28 @@ describe('killswitch', () => {
       child.kill('SIGKILL');
       await new Promise((resolve) => child.on('close', resolve));
       try {
-        const raw = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+        const raw = await readFile(join(cwd, 'trialfuse.json'), 'utf8');
         JSON.parse(raw);
       } catch (err) {
         if (err.code !== 'ENOENT') throw err;
       }
-      await rm(join(cwd, 'killswitch.json'), { force: true });
-      await rm(join(cwd, 'killswitch.json.lock'), { force: true });
+      await rm(join(cwd, 'trialfuse.json'), { force: true });
+      await rm(join(cwd, 'trialfuse.json.lock'), { force: true });
     }
     assert.equal(run(cwd, INIT).status, 0);
-    JSON.parse(await readFile(join(cwd, 'killswitch.json'), 'utf8'));
+    JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8'));
   });
 
   it('does not steal an empty lock or a live lock older than 30 seconds', async () => {
     assert.equal(run(cwd, INIT).status, 0);
-    await writeFile(join(cwd, 'killswitch.json.lock'), '');
+    await writeFile(join(cwd, 'trialfuse.json.lock'), '');
     const empty = run(cwd, ['check']);
     assert.equal(empty.status, 4);
     assert.match(empty.stderr, /Could not lock/);
-    await rm(join(cwd, 'killswitch.json.lock'));
+    await rm(join(cwd, 'trialfuse.json.lock'));
 
     await writeFile(
-      join(cwd, 'killswitch.json.lock'),
+      join(cwd, 'trialfuse.json.lock'),
       JSON.stringify({ pid: process.pid, at: Date.now() - 60_000, token: 'live' }),
     );
     const live = run(cwd, ['check']);
