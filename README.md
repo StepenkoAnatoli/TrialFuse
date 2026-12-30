@@ -68,7 +68,7 @@ A result reports **VALID** or **INVALID** with a reason, separately from the che
 - Reopening requires a separate directory and explicit new contract: run v2 init there with `--previous ../old/killswitch.json --reopen-reason "material new evidence"` and the complete new criteria/budget. The prior contract must have a recorded terminal decision. Its identity, verdict, reason and aggregate spend are linked without editing it. The tool cannot authenticate the human owner or establish that the reason is genuinely new.
 - The CLI remains local, deterministic, and dependency-free. There is no service, AI, automated scoring, external authorization, repo manipulation, or automatic restart. The human owns calibration quality, manual truth claims and opportunity selection. Hashes check bytes relative to the stored receipt, not scientific validity or tamper-proof history.
 
-See the [approved design](docs/validity-first-decision.md), [implementation decisions](docs/DECISIONS.md), and [eight-trial real-use case study](docs/field-trial-blood-2026-12-30.md).
+See the [approved design](docs/validity-first-decision.md), [implementation decisions](docs/DECISIONS.md), and [first eight real-use trials](docs/field-trial-blood-2026-12-30.md) and [50-trial follow-up](docs/field-trial-blood-50.md).
 
 ### Reading exact guardrails
 
