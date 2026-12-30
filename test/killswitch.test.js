@@ -20,7 +20,7 @@ const INIT = [
   '--min-gain', '15',
   '--too-small', '5',
   '--max-overhead', '1.5',
-  '--overhead-method', 'median-of-ratios',
+  '--aggregation', 'single paired trial; times in seconds',
   '--require-cost', 'no',
   '--max-score', '100',
   '--deadline', futureDate(14),
@@ -101,7 +101,7 @@ describe('killswitch', () => {
     assert.equal(state.contract.question, 'Does the tool beat baseline by 15 points at <=1.5x overhead?');
     assert.equal(state.contractHash, hashContract(state.contract));
     assert.match(state.contractHash, /^[a-f0-9]{64}$/);
-    assert.equal(state.contract.overheadMethod, 'median-of-ratios');
+    assert.equal(state.contract.aggregationReceipt, 'single paired trial; times in seconds');
     assert.equal(state.contract.maxExtendUsd, 10);
   });
 
@@ -444,5 +444,138 @@ describe('killswitch', () => {
     const result = run(cwd, ['check']);
     assert.equal(result.status, 1);
     assert.match(result.stdout, /Forced drop/);
+  });
+
+  it('counts completed trials so a deleted-evidence follow-up cannot KEEP on a third result', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    await writeFile(join(cwd, 'evidence.txt'), 'proof\n');
+    assert.equal(run(cwd, [...WIN, '--evidence', 'evidence.txt']).status, 0);
+    await rm(join(cwd, 'evidence.txt'));
+    const first = run(cwd, ['check']);
+    assert.equal(first.status, 3);
+    assert.match(first.stdout, /^INCONCLUSIVE$/m);
+
+    assert.equal(run(cwd, ['extend', '--reason', 'one follow-up', '--hours', '4', '--usd', '5']).status, 0);
+    assert.equal(run(cwd, MID).status, 0);
+    const second = run(cwd, ['check']);
+    assert.equal(second.status, 1);
+    assert.match(second.stdout, /^DROP$/m);
+
+    const third = run(cwd, WIN);
+    assert.equal(third.status, 4);
+    const after = run(cwd, ['check']);
+    assert.equal(after.status, 1);
+    assert.match(after.stdout, /^DROP$/m);
+    assert.doesNotMatch(after.stdout, /^KEEP$/m);
+  });
+
+  it('treats $0.10 + $0.20 against $0.30 as the exact limit, and one cent over as DROP', () => {
+    const init = INIT.map((value, index, all) => (all[index - 1] === '--max-usd' ? '0.30' : value));
+    assert.equal(run(cwd, init).status, 0);
+    assert.equal(run(cwd, ['log', '1', '--usd', '0.10']).status, 0);
+    assert.equal(run(cwd, ['log', '1', '--usd', '0.20']).status, 0);
+    const exact = run(cwd, ['check']);
+    assert.equal(exact.status, 2, exact.stdout + exact.stderr);
+    assert.match(exact.stdout, /^TESTING$/m);
+
+    assert.equal(run(cwd, ['log', '1', '--usd', '0.01']).status, 0);
+    const over = run(cwd, ['check']);
+    assert.equal(over.status, 1);
+    assert.match(over.stdout, /^DROP$/m);
+  });
+
+  it('treats an exact hour cap as within budget and one minute over as DROP', () => {
+    const init = INIT.map((value, index, all) => (all[index - 1] === '--max-hours' ? '1' : value));
+    assert.equal(run(cwd, init).status, 0);
+    assert.equal(run(cwd, ['log', '1']).status, 0);
+    const exact = run(cwd, ['check']);
+    assert.equal(exact.status, 2, exact.stdout + exact.stderr);
+
+    assert.equal(run(cwd, ['log', '0.02']).status, 0);
+    const over = run(cwd, ['check']);
+    assert.equal(over.status, 1);
+    assert.match(over.stdout, /^DROP$/m);
+  });
+
+  it('rejects a bare --evidence flag and a 0 to 0 time pair', () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    const bare = run(cwd, [...WIN, '--evidence']);
+    assert.equal(bare.status, 4);
+    assert.match(bare.stderr, /--evidence needs a file path/);
+
+    const zero = run(cwd, [
+      'result',
+      '--baseline', '70',
+      '--with-it', '88',
+      '--baseline-time', '0',
+      '--with-it-time', '0',
+      '--used', 'yes',
+      '--note', 'undefined ratio',
+    ]);
+    assert.equal(zero.status, 4);
+    assert.match(zero.stderr, /greater than 0/);
+    const check = run(cwd, ['check']);
+    assert.equal(check.status, 2);
+    assert.doesNotMatch(check.stdout, /^KEEP$/m);
+  });
+
+  it('rejects saved spend USD of oops instead of treating it as zero', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    assert.equal(run(cwd, ['log', '1', '--usd', '6']).status, 0);
+    const state = await readState(cwd);
+    state.spend[0].usd = 'oops';
+    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+
+    const recorded = run(cwd, WIN);
+    assert.equal(recorded.status, 4);
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 4);
+    assert.match(result.stderr, /invalid spend\[0\]\.usd/);
+    assert.doesNotMatch(result.stdout, /^KEEP$/m);
+  });
+
+  it('does not let concurrent init overwrite an existing contract', async () => {
+    const [a, b] = await Promise.all([
+      runAsync(cwd, INIT),
+      runAsync(cwd, INIT.map((value, index, all) => (all[index - 1] === '--project' ? 'Other' : value))),
+    ]);
+    const statuses = [a.status, b.status].sort();
+    assert.deepEqual(statuses, [0, 4]);
+    const state = await readState(cwd);
+    assert.ok(state.contract.project === 'Demo' || state.contract.project === 'Other');
+  });
+
+  it('recovers a stale lock whose pid is dead', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    await writeFile(join(cwd, 'killswitch.json.lock'), JSON.stringify({ pid: 999999, at: Date.now() - 1000 }));
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.match(result.stderr, /Recovered stale killswitch.json.lock/);
+  });
+
+  it('keeps the last good state when a writer is killed mid-write', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    const before = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    const child = spawn(process.execPath, ['-e', `
+      const fs = require('fs');
+      fs.writeFileSync('killswitch.json.partial.tmp', '{not finished');
+      fs.writeFileSync('ready', '1');
+      setInterval(() => {}, 1000);
+    `], { cwd });
+    const started = Date.now();
+    while (Date.now() - started < 3000) {
+      try {
+        await readFile(join(cwd, 'ready'));
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    child.kill('SIGKILL');
+    await new Promise((resolve) => child.on('close', resolve));
+    const after = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    assert.equal(after, before);
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
   });
 });

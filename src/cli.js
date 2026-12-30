@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   addDays,
+  createState,
   effectiveBudget,
   FILE_NAME,
   filePath,
@@ -47,7 +48,7 @@ init flags (non-interactive):
   --min-gain N
   --too-small N
   --max-overhead N
-  --overhead-method median-of-ratios|ratio-of-totals
+  --aggregation TEXT
   --require-cost yes|no
   --min-score N
   --max-score N
@@ -135,14 +136,6 @@ function camel(flag) {
 }
 
 async function cmdInit(flags, io) {
-  const path = filePath(io.cwd);
-  try {
-    await access(path);
-    throw new Error(`${FILE_NAME} already exists. Criteria are frozen at init.`);
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
-  }
-
   const answers = await collectInitAnswers(flags, io);
   const contract = normalizeContract(answers);
   const now = new Date().toISOString();
@@ -157,14 +150,23 @@ async function cmdInit(flags, io) {
     extension: null,
     decision: null,
   };
-  await saveState(state, io.cwd);
-  io.stdout.write(`Wrote ${FILE_NAME} for ${contract.project}. Criteria frozen as of ${now}.\n`);
-  io.stdout.write(`SHA-256: ${hash}\n`);
-  io.stdout.write(`Question: ${contract.question}\n`);
-  io.stdout.write(`Proof: ${contract.proof}\n`);
-  io.stdout.write(`Test: ${contract.test}\n`);
-  io.stdout.write(`Drop if: ${contract.dropIf}\n`);
-  return 0;
+
+  return withLock(io.cwd, async () => {
+    try {
+      await access(filePath(io.cwd));
+      throw new Error(`${FILE_NAME} already exists. Criteria are frozen at init.`);
+    } catch (err) {
+      if (err.code !== 'ENOENT') throw err;
+    }
+    await createState(state, io.cwd);
+    io.stdout.write(`Wrote ${FILE_NAME} for ${contract.project}. Criteria frozen as of ${now}.\n`);
+    io.stdout.write(`SHA-256: ${hash}\n`);
+    io.stdout.write(`Question: ${contract.question}\n`);
+    io.stdout.write(`Proof: ${contract.proof}\n`);
+    io.stdout.write(`Test: ${contract.test}\n`);
+    io.stdout.write(`Drop if: ${contract.dropIf}\n`);
+    return 0;
+  }, io.stderr);
 }
 
 async function collectInitAnswers(flags, io) {
@@ -178,7 +180,7 @@ async function collectInitAnswers(flags, io) {
     minGain: flags.minGain,
     tooSmall: flags.tooSmall,
     maxOverhead: flags.maxOverhead,
-    overheadMethod: flags.overheadMethod,
+    aggregation: flags.aggregation,
     requireCost: flags.requireCost,
     minScore: flags.minScore,
     maxScore: flags.maxScore,
@@ -193,7 +195,7 @@ async function collectInitAnswers(flags, io) {
 
   const required = [
     'project', 'question', 'proof', 'test', 'metric', 'direction',
-    'minGain', 'tooSmall', 'maxOverhead', 'overheadMethod', 'requireCost',
+    'minGain', 'tooSmall', 'maxOverhead', 'aggregation', 'requireCost',
     'maxScore', 'dropIf', 'maxExtendHours', 'maxExtendUsd', 'maxExtendDays',
   ];
   const missingRequired = required.filter((key) => !hasText(needed[key]));
@@ -220,7 +222,7 @@ async function collectInitAnswers(flags, io) {
     needed.minGain = await ask(rl, 'Minimum gain that counts (example: 15)', needed.minGain);
     needed.tooSmall = await ask(rl, 'Gain at or below this is too small (example: 5)', needed.tooSmall);
     needed.maxOverhead = await ask(rl, 'Maximum overhead ratio (example: 1.5)', needed.maxOverhead);
-    needed.overheadMethod = await ask(rl, 'Overhead method (median-of-ratios or ratio-of-totals)', needed.overheadMethod);
+    needed.aggregation = await ask(rl, 'How the external time/cost numbers were aggregated', needed.aggregation);
     needed.requireCost = await ask(rl, 'Require a cost pair? (yes or no)', needed.requireCost);
     needed.minScore = await ask(rl, 'Minimum possible score (empty for 0)', needed.minScore, { optional: true });
     needed.maxScore = await ask(rl, 'Maximum possible score on the metric', needed.maxScore);
@@ -253,10 +255,7 @@ function normalizeContract(answers) {
   if (direction !== 'higher' && direction !== 'lower') {
     throw new Error('Direction must be higher or lower.');
   }
-  const overheadMethod = requiredText(answers.overheadMethod, 'Overhead method');
-  if (overheadMethod !== 'median-of-ratios' && overheadMethod !== 'ratio-of-totals') {
-    throw new Error('Overhead method must be median-of-ratios or ratio-of-totals.');
-  }
+  const aggregationReceipt = requiredText(answers.aggregation, 'Aggregation receipt');
   const requireCostText = requiredText(answers.requireCost, 'Require cost').toLowerCase();
   if (requireCostText !== 'yes' && requireCostText !== 'no') {
     throw new Error('Require cost must be yes or no.');
@@ -304,7 +303,7 @@ function normalizeContract(answers) {
     minGain,
     tooSmallGain,
     maxOverhead,
-    overheadMethod,
+    aggregationReceipt,
     requireCost: requireCostText === 'yes',
     minScore,
     maxScore,
@@ -389,6 +388,9 @@ async function cmdResult(rest, flags, io) {
     if (baselineTime == null || withItTime == null) {
       throw new Error('result requires a complete --baseline-time and --with-it-time pair.');
     }
+    if (baselineTime <= 0) {
+      throw new Error('Baseline time must be greater than 0 so the overhead ratio is defined.');
+    }
 
     const baselineUsd = flags.baselineUsd === undefined ? null : parseNonNegativeNumber(flags.baselineUsd, 'Baseline USD');
     const withItUsd = flags.withItUsd === undefined ? null : parseNonNegativeNumber(flags.withItUsd, 'With-it USD');
@@ -407,8 +409,12 @@ async function cmdResult(rest, flags, io) {
     entry.baselineUsd = baselineUsd;
     entry.withItUsd = withItUsd;
     entry.used = parseUsed(flags.used);
+    entry.aggregationReceipt = contract.aggregationReceipt;
 
-    if (hasText(flags.evidence)) {
+    if (flags.evidence !== undefined) {
+      if (!hasText(flags.evidence)) {
+        throw new Error('--evidence needs a file path.');
+      }
       const evidencePath = String(flags.evidence);
       entry.evidence = { path: evidencePath, sha256: await hashFile(resolve(io.cwd, evidencePath)) };
     }
@@ -543,6 +549,9 @@ async function refuseIfTerminal(state, io) {
 }
 
 async function refuseIfFollowUpBlocked(state, io) {
+  if (state.results.length >= 2) {
+    throw new Error('The follow-up limit is exhausted. No further trial may be recorded.');
+  }
   if (state.results.length === 0) return;
   const report = await evaluate(state, { cwd: io.cwd });
   if (report.verdict === 'INCONCLUSIVE' && !state.extension) {

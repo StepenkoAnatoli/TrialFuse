@@ -1,17 +1,28 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { daysBetween, effectiveBudget, hashBytes, todayISO, totals } from './store.js';
+import {
+  daysBetween,
+  effectiveBudget,
+  fromCents,
+  fromMinutes,
+  hashBytes,
+  toCents,
+  toMinutes,
+  todayISO,
+  totals,
+} from './store.js';
 
 export function budgetSummary(state, now = new Date()) {
-  const { hours, usd } = totals(state.spend);
+  const spent = totals(state.spend);
   const budget = effectiveBudget(state);
   const parts = [];
 
   if (budget.maxHours != null) {
-    const pct = budget.maxHours === 0 ? (hours > 0 ? 100 : 0) : Math.round((hours / budget.maxHours) * 100);
+    const maxMinutes = toMinutes(budget.maxHours);
+    const pct = maxMinutes === 0 ? (spent.minutes > 0 ? 100 : 0) : Math.round((spent.minutes / maxMinutes) * 100);
     parts.push(`${pct}% of hours`);
-  } else if (hours > 0) {
-    parts.push(`${formatNumber(hours)} hours logged`);
+  } else if (spent.minutes > 0) {
+    parts.push(`${formatNumber(spent.hours)} hours logged`);
   }
 
   if (budget.deadline) {
@@ -23,10 +34,11 @@ export function budgetSummary(state, now = new Date()) {
   }
 
   if (budget.maxUsd != null) {
-    const pct = budget.maxUsd === 0 ? (usd > 0 ? 100 : 0) : Math.round((usd / budget.maxUsd) * 100);
+    const maxCents = toCents(budget.maxUsd);
+    const pct = maxCents === 0 ? (spent.cents > 0 ? 100 : 0) : Math.round((spent.cents / maxCents) * 100);
     parts.push(`${pct}% of money`);
-  } else if (usd > 0) {
-    parts.push(`$${formatNumber(usd)} spent`);
+  } else if (spent.cents > 0) {
+    parts.push(`$${formatNumber(spent.usd)} spent`);
   }
 
   return parts.join(', ') || 'no budget logged yet';
@@ -69,24 +81,18 @@ export function gainOf(result, contract) {
     : result.withIt - result.baseline;
 }
 
-export function overheadOf(result, contract) {
-  const time = pairRatio(result.baselineTime, result.withItTime, contract.overheadMethod);
+export function overheadOf(result) {
+  const time = ratio(result.withItTime, result.baselineTime);
   const hasCost = result.baselineUsd != null && result.withItUsd != null;
-  const cost = hasCost ? pairRatio(result.baselineUsd, result.withItUsd, contract.overheadMethod) : null;
+  const cost = hasCost ? ratio(result.withItUsd, result.baselineUsd) : null;
   if (time == null) return cost;
   if (cost == null) return time;
   return Math.max(time, cost);
 }
 
-function pairRatio(baseline, withIt, method) {
-  if (baseline == null || withIt == null) return null;
-  // One recorded trial: median-of-ratios and ratio-of-totals are the same ratio.
-  void method;
-  return ratio(withIt, baseline);
-}
-
 function ratio(withIt, baseline) {
-  if (baseline === 0) return withIt === 0 ? 1 : Infinity;
+  if (baseline == null || withIt == null) return null;
+  if (baseline === 0) return withIt === 0 ? null : Infinity;
   return withIt / baseline;
 }
 
@@ -99,15 +105,17 @@ export function classifyScore(gain, overhead, contract) {
 
 export function budgetOverrun(state, now = new Date(), spend = totals(state.spend)) {
   const budget = effectiveBudget(state);
+  const minutes = spend.minutes ?? toMinutes(spend.hours ?? 0);
+  const cents = spend.cents ?? toCents(spend.usd ?? 0);
   const over = [];
   if (budget.deadline && todayISO(now) > budget.deadline) {
     over.push(`deadline ${budget.deadline} passed`);
   }
-  if (budget.maxHours != null && spend.hours > budget.maxHours) {
-    over.push(`hours budget exceeded (${formatNumber(spend.hours)}/${formatNumber(budget.maxHours)})`);
+  if (budget.maxHours != null && minutes > toMinutes(budget.maxHours)) {
+    over.push(`hours budget exceeded (${formatNumber(fromMinutes(minutes))}/${formatNumber(budget.maxHours)})`);
   }
-  if (budget.maxUsd != null && spend.usd > budget.maxUsd) {
-    over.push(`money budget exceeded ($${formatNumber(spend.usd)}/$${formatNumber(budget.maxUsd)})`);
+  if (budget.maxUsd != null && cents > toCents(budget.maxUsd)) {
+    over.push(`money budget exceeded ($${formatNumber(fromCents(cents))}/$${formatNumber(budget.maxUsd)})`);
   }
   return over;
 }
@@ -138,8 +146,60 @@ export function ceilingWarning(result, contract) {
   return null;
 }
 
-export function scoredYes(state) {
-  return state.results.filter((result) => result.outcome === 'scored' && result.used === 'yes');
+async function trialVerdict(result, state, { now, cwd }) {
+  const contract = state.contract;
+  if (result.outcome === 'fail') {
+    return { verdict: 'DROP', reason: `Drop condition hit: ${contract.dropIf}.` };
+  }
+  if (result.used === 'no') {
+    return { verdict: 'INCONCLUSIVE', reason: 'Failed adoption test: the thing was not used.' };
+  }
+
+  const evidence = result.evidence ? await evidenceStatus(result, cwd) : { ok: true };
+  const gain = gainOf(result, contract);
+  const overhead = overheadOf(result);
+  let verdict = classifyScore(gain, overhead, contract);
+  if (!evidence.ok && verdict === 'KEEP') verdict = 'INCONCLUSIVE';
+
+  if (verdict === 'KEEP') {
+    const atResult = budgetOverrun(state, new Date(result.at), {
+      hours: result.spendHours,
+      usd: result.spendUsd,
+      minutes: toMinutes(result.spendHours),
+      cents: toCents(result.spendUsd),
+    });
+    if (atResult.length > 0) {
+      return {
+        verdict: 'DROP',
+        reason: `Proof was recorded after the budget was exceeded. ${atResult.join('; ')}.`,
+        gain,
+        overhead,
+        evidence,
+      };
+    }
+    return {
+      verdict: 'KEEP',
+      reason: `Gain ${formatGain(gain)} ${contract.metric} >= ${contract.minGain} and overhead ${formatOverhead(overhead)} <= ${contract.maxOverhead}x.`,
+      gain,
+      overhead,
+      evidence,
+    };
+  }
+
+  if (verdict === 'DROP') {
+    return {
+      verdict: 'DROP',
+      reason: `Gain ${formatGain(gain)} ${contract.metric} <= ${contract.tooSmallGain} and overhead ${formatOverhead(overhead)} > ${contract.maxOverhead}x.`,
+      gain,
+      overhead,
+      evidence,
+    };
+  }
+
+  const why = !evidence.ok
+    ? 'Evidence is missing or changed, so KEEP cannot be proved.'
+    : `Gain ${formatGain(gain)} ${contract.metric}, overhead ${formatOverhead(overhead)}. In between KEEP and DROP.`;
+  return { verdict: 'INCONCLUSIVE', reason: why, gain, overhead, evidence };
 }
 
 export async function evaluate(state, { now = new Date(), cwd = process.cwd() } = {}) {
@@ -158,96 +218,46 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd() } 
   const ceiling = ceilingWarning(latest, contract);
   if (ceiling) warnings.push(ceiling);
 
-  let evidence = { ok: true };
   if (latest?.evidence) {
-    evidence = await evidenceStatus(latest, cwd);
+    const evidence = await evidenceStatus(latest, cwd);
     if (!evidence.ok) warnings.push(evidence.warning);
+  }
+  if (latest?.aggregationReceipt) {
+    warnings.push(`Aggregation receipt: ${latest.aggregationReceipt}`);
   }
 
   const over = budgetOverrun(state, now);
-  const unused = state.results.filter((result) => result.used === 'no');
+  const trials = state.results.length;
 
-  if (latest?.outcome === 'fail') {
-    return terminal('DROP', `Drop condition hit: ${contract.dropIf}.`, { budget, growth, warnings, contract });
-  }
-
-  if (latest?.used === 'no') {
-    if (unused.length >= 2 || state.extension) {
-      return terminal('DROP', 'Failed adoption test: the thing was not used. Follow-up is exhausted.', {
-        budget, growth, warnings, contract,
-      });
-    }
+  if (trials === 0) {
     if (over.length > 0) {
       return terminal('DROP', `Forced drop: ${over.join('; ')} without the proof met.`, {
         budget, growth, warnings, contract,
       });
     }
-    return finish(
-      'INCONCLUSIVE',
-      3,
-      'Failed adoption test: the thing was not used. One finite follow-up is allowed via killswitch extend.',
+    return finish('TESTING', 2, 'No result yet. Still within budget.', {
+      budget, growth, warnings, contract,
+    });
+  }
+
+  const current = await trialVerdict(latest, state, { now, cwd });
+
+  if (trials >= 2) {
+    if (current.verdict === 'KEEP') {
+      return terminal('KEEP', current.reason, { budget, growth, warnings, contract });
+    }
+    if (current.verdict === 'DROP' && latest.outcome === 'fail') {
+      return terminal('DROP', current.reason, { budget, growth, warnings, contract });
+    }
+    return terminal(
+      'DROP',
+      `Second unsuccessful trial. ${current.reason} Follow-up is exhausted.`,
       { budget, growth, warnings, contract },
     );
   }
 
-  if (latest?.outcome === 'scored' && latest.used === 'yes') {
-    const gain = gainOf(latest, contract);
-    const overhead = overheadOf(latest, contract);
-    let verdict = classifyScore(gain, overhead, contract);
-    if (!evidence.ok && verdict === 'KEEP') verdict = 'INCONCLUSIVE';
-
-    const priorInconclusive = state.results.slice(0, -1).filter((result) => {
-      if (result.used === 'no') return true;
-      if (result.outcome !== 'scored') return false;
-      return classifyScore(gainOf(result, contract), overheadOf(result, contract), contract) === 'INCONCLUSIVE';
-    }).length;
-
-    if (verdict === 'KEEP') {
-      const atResult = budgetOverrun(state, new Date(latest.at), {
-        hours: latest.spendHours ?? 0,
-        usd: latest.spendUsd ?? 0,
-      });
-      if (atResult.length > 0) {
-        return terminal('DROP', `Proof was recorded after the budget was exceeded. ${atResult.join('; ')}.`, {
-          budget, growth, warnings, contract,
-        });
-      }
-      return terminal(
-        'KEEP',
-        `Gain ${formatGain(gain)} ${contract.metric} >= ${contract.minGain} and overhead ${formatOverhead(overhead)} <= ${contract.maxOverhead}x.`,
-        { budget, growth, warnings, contract },
-      );
-    }
-
-    if (verdict === 'DROP') {
-      return terminal(
-        'DROP',
-        `Gain ${formatGain(gain)} ${contract.metric} <= ${contract.tooSmallGain} and overhead ${formatOverhead(overhead)} > ${contract.maxOverhead}x.`,
-        { budget, growth, warnings, contract },
-      );
-    }
-
-    if (priorInconclusive >= 1) {
-      return terminal(
-        'DROP',
-        `Second INCONCLUSIVE result. Gain ${formatGain(gain)} ${contract.metric}, overhead ${formatOverhead(overhead)}. Follow-up is exhausted.`,
-        { budget, growth, warnings, contract },
-      );
-    }
-
-    if (over.length > 0) {
-      return terminal('DROP', `Forced drop: ${over.join('; ')} without the proof met.`, {
-        budget, growth, warnings, contract,
-      });
-    }
-
-    const why = !evidence.ok
-      ? 'Evidence is missing or changed, so KEEP cannot be proved.'
-      : `Gain ${formatGain(gain)} ${contract.metric}, overhead ${formatOverhead(overhead)}. In between KEEP and DROP.`;
-    const follow = state.extension
-      ? ' Follow-up budget is in use.'
-      : ' One finite follow-up is allowed via killswitch extend.';
-    return finish('INCONCLUSIVE', 3, `${why}${follow}`, { budget, growth, warnings, contract });
+  if (current.verdict === 'KEEP' || current.verdict === 'DROP') {
+    return terminal(current.verdict, current.reason, { budget, growth, warnings, contract });
   }
 
   if (over.length > 0) {
@@ -256,7 +266,10 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd() } 
     });
   }
 
-  return finish('TESTING', 2, 'No result yet. Still within budget.', {
+  const follow = state.extension
+    ? ' Follow-up budget is in use.'
+    : ' One finite follow-up is allowed via killswitch extend.';
+  return finish('INCONCLUSIVE', 3, `${current.reason}${follow}`, {
     budget, growth, warnings, contract,
   });
 }

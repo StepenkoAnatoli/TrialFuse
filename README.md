@@ -21,10 +21,10 @@ npx --yes github:StepenkoAnatoli/killswitch init \
   --min-gain 15 \
   --too-small 5 \
   --max-overhead 1.5 \
-  --overhead-method median-of-ratios \
+  --aggregation "single paired trial; times in seconds" \
   --require-cost no \
   --max-score 100 \
-  --deadline 2027-01-13 \
+  --deadline "$(node -e "const d=new Date(); d.setDate(d.getDate()+14); console.log(d.toISOString().slice(0,10))")" \
   --max-hours 16 \
   --max-usd 5 \
   --max-extend-hours 4 \
@@ -43,7 +43,27 @@ npx --yes github:StepenkoAnatoli/killswitch check
 From a clone:
 
 ```sh
-node bin/killswitch.js init --project Demo ...
+DEADLINE=$(node -e "const d=new Date(); d.setDate(d.getDate()+14); console.log(d.toISOString().slice(0,10))")
+node bin/killswitch.js init \
+  --project Demo \
+  --question "Does the tool beat baseline by 15 points at <=1.5x overhead?" \
+  --proof "Gain of at least 15 points with overhead at most 1.5x" \
+  --test "Run the cheap paired check" \
+  --metric points \
+  --direction higher \
+  --min-gain 15 \
+  --too-small 5 \
+  --max-overhead 1.5 \
+  --aggregation "single paired trial; times in seconds" \
+  --require-cost no \
+  --max-score 100 \
+  --deadline "$DEADLINE" \
+  --max-hours 16 \
+  --max-usd 5 \
+  --max-extend-hours 4 \
+  --max-extend-usd 10 \
+  --max-extend-days 7 \
+  --drop-if "The cheap test misses the drop line"
 node bin/killswitch.js log 2 --usd 1 --note "cheap test"
 node bin/killswitch.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 --used yes --note "paired cheap test"
 node bin/killswitch.js check
@@ -68,12 +88,13 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 - You log hours and money yourself.
 - You choose whether to attach an evidence file. If you do, a changed or missing file cannot prove KEEP.
 - A local SHA-256 detects later edits to the frozen contract. It is not a tamper-proof commitment: someone who can rewrite the file can also rewrite the hash.
+- Commands take a lock file that records pid and timestamp. If the writer dies, the next command recovers the lock when that pid is gone or the lock is older than 30 seconds, and prints a recovery message.
 
 ## Commands
 
-- `init` writes `killswitch.json` and stores a SHA-256 of the frozen contract, including the overhead method and the maximum follow-up extension.
-- `log <hours> [--usd N] [--note ...]` appends spend.
-- `result` records baseline vs with-it scores, a complete time pair, optional cost pair, whether the thing was actually used, and an optional evidence file hash. `result fail` records the drop condition.
+- `init` writes `killswitch.json` and stores a SHA-256 of the frozen contract, including the aggregation receipt and the maximum follow-up extension.
+- `log <hours> [--usd N] [--note ...]` appends spend. Hours are compared in whole minutes and money in cents.
+- `result` records baseline vs with-it scores, a complete time pair, optional cost pair, whether the thing was actually used, the frozen aggregation receipt, and an optional evidence file hash. `result fail` records the drop condition. A second completed trial that does not KEEP is DROP.
 - `check` computes gain and overhead from the frozen contract, then prints the verdict.
 - `extend --reason ...` is allowed only after the first INCONCLUSIVE result. It may raise time or money only up to the amounts frozen at init. One extension.
 
@@ -84,7 +105,7 @@ KEEP needs gain at least the minimum **and** overhead at most the max. Scores mu
 These rules come from the [Fetchproof keep/drop benchmark](https://github.com/StepenkoAnatoli/Fetchproof/pull/457):
 
 - Freeze a hash of the criteria. Hard round v5 preregistered the keep/drop rule before scoring; later edits must not rewrite the verdict.
-- Compare baseline vs with-it, including overhead. The last round gained only +3.75 points at about 1.4–1.6x time. Freeze whether overhead is the median of per-trial ratios or the ratio of totals.
+- Compare baseline vs with-it, including overhead. The last round gained only +3.75 points at about 1.4–1.6x time. Freeze a written aggregation receipt for how those external time and cost numbers were produced.
 - Allow INCONCLUSIVE, then one finite follow-up. A close result is not a win, and a second inconclusive round is a drop.
 - Cap budget extensions. The earlier run raised the money cap from $5 to $15 mid-project.
 - Treat a ceilinged baseline, unused tooling, and changed evidence as non-proof. Early rounds scored 100% vs 100%, a cheap model used the tool in 0/6 runs, and published files were SHA-256 hashed.
