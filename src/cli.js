@@ -4,10 +4,10 @@ import { access } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   addDays,
-  criteriaOf,
+  effectiveBudget,
   FILE_NAME,
   filePath,
-  hashCriteria,
+  hashContract,
   hashFile,
   loadState,
   parseDate,
@@ -15,22 +15,25 @@ import {
   parseNumber,
   saveState,
   todayISO,
+  totals,
+  withLock,
 } from './store.js';
 import { evaluate, formatCheck } from './verdict.js';
+
+export const EXIT_ERROR = 4;
 
 const HELP = `killswitch — decide early whether to keep or drop a project
 
 Usage:
   killswitch init [flags]
   killswitch log <hours> [--usd N] [--note TEXT]
-  killswitch result --baseline N --with-it N --used yes|no --note TEXT [options]
+  killswitch result --baseline N --with-it N --baseline-time N --with-it-time N --used yes|no --note TEXT [options]
   killswitch result fail --note TEXT
   killswitch check
   killswitch extend --reason TEXT [--days N] [--hours N] [--usd N] [--deadline YYYY-MM-DD]
   killswitch help
 
 result options:
-  --baseline-time N --with-it-time N
   --baseline-usd N --with-it-usd N
   --evidence FILE
 
@@ -40,16 +43,23 @@ init flags (non-interactive):
   --proof TEXT
   --test TEXT
   --metric NAME
+  --direction higher|lower
   --min-gain N
   --too-small N
   --max-overhead N
+  --overhead-method median-of-ratios|ratio-of-totals
+  --require-cost yes|no
+  --min-score N
   --max-score N
   --deadline YYYY-MM-DD
   --max-hours N
   --max-usd N
+  --max-extend-hours N
+  --max-extend-usd N
+  --max-extend-days N
   --drop-if TEXT
 
-check exit codes: 0 KEEP, 1 DROP, 2 TESTING, 3 INCONCLUSIVE
+check exit codes: 0 KEEP, 1 DROP, 2 TESTING, 3 INCONCLUSIVE, 4 error
 `;
 
 export async function main(argv, io = defaultIo()) {
@@ -68,10 +78,10 @@ export async function main(argv, io = defaultIo()) {
     if (command === 'extend') return await cmdExtend(flags, io);
 
     io.stderr.write(`Unknown command: ${command}\n\n${HELP}`);
-    return 1;
+    return EXIT_ERROR;
   } catch (err) {
     io.stderr.write(`${err.message || err}\n`);
-    return 1;
+    return EXIT_ERROR;
   }
 }
 
@@ -128,40 +138,32 @@ async function cmdInit(flags, io) {
   const path = filePath(io.cwd);
   try {
     await access(path);
-    throw new Error(`${FILE_NAME} already exists. Criteria are meant to be frozen; edit the file only if you must.`);
+    throw new Error(`${FILE_NAME} already exists. Criteria are frozen at init.`);
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
 
   const answers = await collectInitAnswers(flags, io);
-  const criteria = normalizeCriteria(answers);
+  const contract = normalizeContract(answers);
   const now = new Date().toISOString();
-  const hash = hashCriteria(criteria);
+  const hash = hashContract(contract);
   const state = {
     version: 1,
     createdAt: now,
-    criteria,
-    frozenCriteria: { ...criteria },
-    criteriaHash: hash,
-    authorizedHash: hash,
-    originalBudget: {
-      deadline: criteria.deadline,
-      maxHours: criteria.maxHours,
-      maxUsd: criteria.maxUsd,
-    },
-    criteriaHistory: [],
+    contract,
+    contractHash: hash,
     spend: [],
     results: [],
-    extensions: [],
-    maxExtensions: 1,
+    extension: null,
+    decision: null,
   };
   await saveState(state, io.cwd);
-  io.stdout.write(`Wrote ${FILE_NAME} for ${criteria.project}. Criteria frozen as of ${now}.\n`);
+  io.stdout.write(`Wrote ${FILE_NAME} for ${contract.project}. Criteria frozen as of ${now}.\n`);
   io.stdout.write(`SHA-256: ${hash}\n`);
-  io.stdout.write(`Question: ${criteria.question}\n`);
-  io.stdout.write(`Proof: ${criteria.proof}\n`);
-  io.stdout.write(`Test: ${criteria.test}\n`);
-  io.stdout.write(`Drop if: ${criteria.dropIf}\n`);
+  io.stdout.write(`Question: ${contract.question}\n`);
+  io.stdout.write(`Proof: ${contract.proof}\n`);
+  io.stdout.write(`Test: ${contract.test}\n`);
+  io.stdout.write(`Drop if: ${contract.dropIf}\n`);
   return 0;
 }
 
@@ -172,27 +174,27 @@ async function collectInitAnswers(flags, io) {
     proof: flags.proof,
     test: flags.test,
     metric: flags.metric,
+    direction: flags.direction,
     minGain: flags.minGain,
     tooSmall: flags.tooSmall,
     maxOverhead: flags.maxOverhead,
+    overheadMethod: flags.overheadMethod,
+    requireCost: flags.requireCost,
+    minScore: flags.minScore,
     maxScore: flags.maxScore,
     deadline: flags.deadline,
     maxHours: flags.maxHours,
     maxUsd: flags.maxUsd,
+    maxExtendHours: flags.maxExtendHours,
+    maxExtendUsd: flags.maxExtendUsd,
+    maxExtendDays: flags.maxExtendDays,
     dropIf: flags.dropIf,
   };
 
   const required = [
-    'project',
-    'question',
-    'proof',
-    'test',
-    'metric',
-    'minGain',
-    'tooSmall',
-    'maxOverhead',
-    'maxScore',
-    'dropIf',
+    'project', 'question', 'proof', 'test', 'metric', 'direction',
+    'minGain', 'tooSmall', 'maxOverhead', 'overheadMethod', 'requireCost',
+    'maxScore', 'dropIf', 'maxExtendHours', 'maxExtendUsd', 'maxExtendDays',
   ];
   const missingRequired = required.filter((key) => !hasText(needed[key]));
   const hasBudgetFlag = hasText(needed.deadline) || hasText(needed.maxHours);
@@ -202,9 +204,7 @@ async function collectInitAnswers(flags, io) {
     const missing = [...missingRequired];
     if (!hasBudgetFlag) missing.push('deadline and/or max-hours');
     if (!hasText(needed.maxUsd)) missing.push('max-usd');
-    throw new Error(
-      `init needs flags when stdin is not a TTY. Missing: ${missing.join(', ')}.`,
-    );
+    throw new Error(`init needs flags when stdin is not a TTY. Missing: ${missing.join(', ')}.`);
   }
 
   if (!interactive) return needed;
@@ -216,13 +216,20 @@ async function collectInitAnswers(flags, io) {
     needed.proof = await ask(rl, 'The one result that would prove this is worth continuing', needed.proof);
     needed.test = await ask(rl, 'Cheapest test of that proof', needed.test);
     needed.metric = await ask(rl, 'Metric name', needed.metric);
-    needed.minGain = await ask(rl, 'Minimum gain that counts', needed.minGain);
-    needed.tooSmall = await ask(rl, 'Gain at or below this is too small', needed.tooSmall);
-    needed.maxOverhead = await ask(rl, 'Maximum overhead ratio (e.g. 1.5)', needed.maxOverhead);
+    needed.direction = await ask(rl, 'Metric direction (higher or lower is better)', needed.direction);
+    needed.minGain = await ask(rl, 'Minimum gain that counts (example: 15)', needed.minGain);
+    needed.tooSmall = await ask(rl, 'Gain at or below this is too small (example: 5)', needed.tooSmall);
+    needed.maxOverhead = await ask(rl, 'Maximum overhead ratio (example: 1.5)', needed.maxOverhead);
+    needed.overheadMethod = await ask(rl, 'Overhead method (median-of-ratios or ratio-of-totals)', needed.overheadMethod);
+    needed.requireCost = await ask(rl, 'Require a cost pair? (yes or no)', needed.requireCost);
+    needed.minScore = await ask(rl, 'Minimum possible score (empty for 0)', needed.minScore, { optional: true });
     needed.maxScore = await ask(rl, 'Maximum possible score on the metric', needed.maxScore);
     needed.deadline = await ask(rl, 'Deadline (YYYY-MM-DD, empty to skip)', needed.deadline, { optional: true });
     needed.maxHours = await ask(rl, 'Max hours (empty to skip)', needed.maxHours, { optional: true });
     needed.maxUsd = await ask(rl, 'Max money budget (USD)', needed.maxUsd);
+    needed.maxExtendHours = await ask(rl, 'Max extra hours the one follow-up may add', needed.maxExtendHours);
+    needed.maxExtendUsd = await ask(rl, 'Max extra USD the one follow-up may add', needed.maxExtendUsd);
+    needed.maxExtendDays = await ask(rl, 'Max extra days the one follow-up may add', needed.maxExtendDays);
     needed.dropIf = await ask(rl, 'Drop condition', needed.dropIf);
   } finally {
     rl.close();
@@ -233,9 +240,7 @@ async function collectInitAnswers(flags, io) {
 async function ask(rl, label, preset, { optional = false } = {}) {
   if (hasText(preset)) return String(preset);
   const answer = (await rl.question(`${label}: `)).trim();
-  if (!answer && !optional) {
-    throw new Error(`${label} is required.`);
-  }
+  if (!answer && !optional) throw new Error(`${label} is required.`);
   return answer;
 }
 
@@ -243,22 +248,30 @@ function hasText(value) {
   return value !== undefined && value !== null && value !== true && String(value).trim() !== '';
 }
 
-function normalizeCriteria(answers) {
-  const project = requiredText(answers.project, 'Project name');
-  const question = requiredText(answers.question, 'Question');
-  const proof = requiredText(answers.proof, 'Proof');
-  const test = requiredText(answers.test, 'Test');
-  const metric = requiredText(answers.metric, 'Metric');
-  const dropIf = requiredText(answers.dropIf, 'Drop condition');
+function normalizeContract(answers) {
+  const direction = requiredText(answers.direction, 'Direction').toLowerCase();
+  if (direction !== 'higher' && direction !== 'lower') {
+    throw new Error('Direction must be higher or lower.');
+  }
+  const overheadMethod = requiredText(answers.overheadMethod, 'Overhead method');
+  if (overheadMethod !== 'median-of-ratios' && overheadMethod !== 'ratio-of-totals') {
+    throw new Error('Overhead method must be median-of-ratios or ratio-of-totals.');
+  }
+  const requireCostText = requiredText(answers.requireCost, 'Require cost').toLowerCase();
+  if (requireCostText !== 'yes' && requireCostText !== 'no') {
+    throw new Error('Require cost must be yes or no.');
+  }
 
   const minGain = parseNumber(answers.minGain, 'Minimum gain');
   const tooSmallGain = parseNumber(answers.tooSmall, 'Too-small gain');
   const maxOverhead = parseNonNegativeNumber(answers.maxOverhead, 'Max overhead');
-  const maxScore = parseNonNegativeNumber(answers.maxScore, 'Max score');
-  if (minGain == null) throw new Error('Minimum gain is required.');
-  if (tooSmallGain == null) throw new Error('Too-small gain is required.');
+  const minScore = hasText(answers.minScore) ? parseNumber(answers.minScore, 'Min score') : 0;
+  const maxScore = parseNumber(answers.maxScore, 'Max score');
+  if (minGain == null || minGain <= 0) throw new Error('Minimum gain must be greater than 0.');
+  if (tooSmallGain == null || tooSmallGain < 0) throw new Error('Too-small gain must be >= 0.');
   if (maxOverhead == null || maxOverhead <= 0) throw new Error('Max overhead must be greater than 0.');
-  if (maxScore == null || maxScore <= 0) throw new Error('Max score must be greater than 0.');
+  if (maxScore == null) throw new Error('Max score is required.');
+  if (minScore >= maxScore) throw new Error('Min score must be less than max score.');
   if (tooSmallGain > minGain) throw new Error('Too-small gain cannot exceed minimum gain.');
 
   let deadline = null;
@@ -267,32 +280,41 @@ function normalizeCriteria(answers) {
     if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
   }
 
-  const maxHours = hasText(answers.maxHours)
-    ? parseNonNegativeNumber(answers.maxHours, 'Max hours')
-    : null;
+  const maxHours = hasText(answers.maxHours) ? parseNonNegativeNumber(answers.maxHours, 'Max hours') : null;
   if (maxHours === 0) throw new Error('Max hours must be greater than 0.');
-
-  if (!deadline && maxHours == null) {
-    throw new Error('Set a deadline and/or max hours.');
-  }
+  if (!deadline && maxHours == null) throw new Error('Set a deadline and/or max hours.');
 
   const maxUsd = parseNonNegativeNumber(answers.maxUsd, 'Max USD');
   if (maxUsd == null) throw new Error('Max money budget is required.');
 
+  const maxExtendHours = parseNonNegativeNumber(answers.maxExtendHours, 'Max extend hours');
+  const maxExtendUsd = parseNonNegativeNumber(answers.maxExtendUsd, 'Max extend USD');
+  const maxExtendDays = parseNonNegativeNumber(answers.maxExtendDays, 'Max extend days');
+  if (maxExtendHours == null || maxExtendUsd == null || maxExtendDays == null) {
+    throw new Error('Freeze the maximum extension hours, USD, and days at init.');
+  }
+
   return {
-    project,
-    question,
-    proof,
-    test,
-    metric,
+    project: requiredText(answers.project, 'Project name'),
+    question: requiredText(answers.question, 'Question'),
+    proof: requiredText(answers.proof, 'Proof'),
+    test: requiredText(answers.test, 'Test'),
+    metric: requiredText(answers.metric, 'Metric'),
+    direction,
     minGain,
     tooSmallGain,
     maxOverhead,
+    overheadMethod,
+    requireCost: requireCostText === 'yes',
+    minScore,
     maxScore,
     deadline,
     maxHours,
     maxUsd,
-    dropIf,
+    maxExtendHours,
+    maxExtendUsd,
+    maxExtendDays,
+    dropIf: requiredText(answers.dropIf, 'Drop condition'),
   };
 }
 
@@ -306,19 +328,22 @@ async function cmdLog(rest, flags, io) {
   const hours = parseNonNegativeNumber(rest[0], 'Hours');
   if (hours == null || hours <= 0) throw new Error('Hours must be greater than 0.');
   const usd = flags.usd === undefined ? 0 : parseNonNegativeNumber(flags.usd, 'USD');
+  if (flags.usd === true) throw new Error('USD needs a numeric value.');
   const note = flags.note && flags.note !== true ? String(flags.note) : '';
 
-  const { state, edited } = await loadState(io.cwd);
-  warnIfEdited(edited, io);
-  state.spend.push({
-    at: new Date().toISOString(),
-    hours,
-    usd: usd ?? 0,
-    note,
+  return withLock(io.cwd, async () => {
+    const { state } = await loadState(io.cwd);
+    await refuseIfTerminal(state, io);
+    state.spend.push({
+      at: new Date().toISOString(),
+      hours,
+      usd: usd ?? 0,
+      note,
+    });
+    await saveState(state, io.cwd);
+    io.stdout.write(`Logged ${hours}h` + (usd ? ` and $${usd}` : '') + '.\n');
+    return 0;
   });
-  await saveState(state, io.cwd);
-  io.stdout.write(`Logged ${hours}h` + (usd ? ` and $${usd}` : '') + '.\n');
-  return 0;
 }
 
 async function cmdResult(rest, flags, io) {
@@ -326,75 +351,104 @@ async function cmdResult(rest, flags, io) {
   if (rest[0] && rest[0] !== 'fail') {
     throw new Error('Usage: killswitch result --baseline N --with-it N --used yes|no --note TEXT');
   }
-  if (!hasText(flags.note)) {
-    throw new Error('result requires --note explaining the outcome.');
-  }
+  if (!hasText(flags.note)) throw new Error('result requires --note explaining the outcome.');
 
-  const { state, edited } = await loadState(io.cwd);
-  warnIfEdited(edited, io);
+  return withLock(io.cwd, async () => {
+    const { state } = await loadState(io.cwd);
+    await refuseIfTerminal(state, io);
+    await refuseIfFollowUpBlocked(state, io);
 
-  const entry = {
-    at: new Date().toISOString(),
-    outcome,
-    note: String(flags.note).trim(),
-  };
+    const spent = totals(state.spend);
+    const entry = {
+      at: new Date().toISOString(),
+      outcome,
+      note: String(flags.note).trim(),
+      spendHours: spent.hours,
+      spendUsd: spent.usd,
+    };
 
-  if (outcome === 'fail') {
-    if (hasText(flags.used)) entry.used = parseUsed(flags.used);
+    if (outcome === 'fail') {
+      state.results.push(entry);
+      await persistDecision(state, io);
+      await saveState(state, io.cwd);
+      io.stdout.write('Recorded result: fail.\n');
+      return 0;
+    }
+
+    const contract = state.contract;
+    const baseline = parseNumber(flags.baseline, 'Baseline');
+    const withIt = parseNumber(flags.withIt, 'With-it');
+    if (baseline == null || withIt == null) {
+      throw new Error('result requires --baseline and --with-it, or result fail.');
+    }
+    assertScore(baseline, 'Baseline', contract);
+    assertScore(withIt, 'With-it', contract);
+
+    const baselineTime = parseNonNegativeNumber(flags.baselineTime, 'Baseline time');
+    const withItTime = parseNonNegativeNumber(flags.withItTime, 'With-it time');
+    if (baselineTime == null || withItTime == null) {
+      throw new Error('result requires a complete --baseline-time and --with-it-time pair.');
+    }
+
+    const baselineUsd = flags.baselineUsd === undefined ? null : parseNonNegativeNumber(flags.baselineUsd, 'Baseline USD');
+    const withItUsd = flags.withItUsd === undefined ? null : parseNonNegativeNumber(flags.withItUsd, 'With-it USD');
+    if ((baselineUsd == null) !== (withItUsd == null)) {
+      throw new Error('Cost measurements must be a complete --baseline-usd and --with-it-usd pair.');
+    }
+    if (contract.requireCost && (baselineUsd == null || withItUsd == null)) {
+      throw new Error('This contract requires a complete cost pair.');
+    }
+    if (!hasText(flags.used)) throw new Error('result requires --used yes|no.');
+
+    entry.baseline = baseline;
+    entry.withIt = withIt;
+    entry.baselineTime = baselineTime;
+    entry.withItTime = withItTime;
+    entry.baselineUsd = baselineUsd;
+    entry.withItUsd = withItUsd;
+    entry.used = parseUsed(flags.used);
+
+    if (hasText(flags.evidence)) {
+      const evidencePath = String(flags.evidence);
+      entry.evidence = { path: evidencePath, sha256: await hashFile(resolve(io.cwd, evidencePath)) };
+    }
+
     state.results.push(entry);
+    await persistDecision(state, io);
     await saveState(state, io.cwd);
-    io.stdout.write('Recorded result: fail.\n');
+    const gain = contract.direction === 'lower' ? baseline - withIt : withIt - baseline;
+    io.stdout.write(`Recorded result: baseline ${baseline}, with-it ${withIt}, gain ${gain}, used ${entry.used}.\n`);
     return 0;
-  }
+  });
+}
 
-  const baseline = parseNumber(flags.baseline, 'Baseline');
-  const withIt = parseNumber(flags.withIt, 'With-it');
-  if (baseline == null || withIt == null) {
-    throw new Error('result requires --baseline and --with-it, or result fail.');
+function assertScore(value, label, contract) {
+  if (value < contract.minScore || value > contract.maxScore) {
+    throw new Error(`${label} must be between ${contract.minScore} and ${contract.maxScore}.`);
   }
-  if (!hasText(flags.used)) {
-    throw new Error('result requires --used yes|no.');
-  }
-
-  entry.baseline = baseline;
-  entry.withIt = withIt;
-  entry.used = parseUsed(flags.used);
-  entry.counts = entry.used !== 'no';
-  entry.baselineTime = parseNonNegativeNumber(flags.baselineTime, 'Baseline time');
-  entry.withItTime = parseNonNegativeNumber(flags.withItTime, 'With-it time');
-  entry.baselineUsd = parseNonNegativeNumber(flags.baselineUsd, 'Baseline USD');
-  entry.withItUsd = parseNonNegativeNumber(flags.withItUsd, 'With-it USD');
-
-  if (hasText(flags.evidence)) {
-    const evidencePath = String(flags.evidence);
-    const abs = resolve(io.cwd, evidencePath);
-    const sha256 = await hashFile(abs);
-    entry.evidence = { path: evidencePath, sha256 };
-  }
-
-  state.results.push(entry);
-  await saveState(state, io.cwd);
-  const gain = withIt - baseline;
-  io.stdout.write(
-    `Recorded result: baseline ${baseline}, with-it ${withIt}, gain ${gain}, used ${entry.used}.\n`,
-  );
-  return 0;
 }
 
 function parseUsed(value) {
   const used = String(value).trim().toLowerCase();
-  if (used !== 'yes' && used !== 'no') {
-    throw new Error('--used must be yes or no.');
-  }
+  if (used !== 'yes' && used !== 'no') throw new Error('--used must be yes or no.');
   return used;
 }
 
 async function cmdCheck(io) {
-  const { state, edited } = await loadState(io.cwd);
-  warnIfEdited(edited, io);
-  const report = await evaluate(state, { cwd: io.cwd, edited });
-  io.stdout.write(formatCheck(report));
-  return report.code;
+  return withLock(io.cwd, async () => {
+    const { state } = await loadState(io.cwd);
+    const report = await evaluate(state, { cwd: io.cwd });
+    if ((report.verdict === 'KEEP' || report.verdict === 'DROP') && !state.decision) {
+      state.decision = {
+        verdict: report.verdict,
+        at: new Date().toISOString(),
+        reason: report.reason,
+      };
+      await saveState(state, io.cwd);
+    }
+    io.stdout.write(formatCheck(report));
+    return report.code;
+  });
 }
 
 async function cmdExtend(flags, io) {
@@ -402,72 +456,107 @@ async function cmdExtend(flags, io) {
     throw new Error('extend requires --reason so the extension is deliberate and visible.');
   }
 
-  const { state, edited } = await loadState(io.cwd);
-  warnIfEdited(edited, io);
+  return withLock(io.cwd, async () => {
+    const { state } = await loadState(io.cwd);
+    await refuseIfTerminal(state, io);
+    if (state.extension) {
+      throw new Error('Budget extensions are limited to 1. Further creep is refused.');
+    }
 
-  const limit = state.maxExtensions ?? 1;
-  if (state.extensions.length >= limit) {
-    throw new Error(`Budget extensions are limited to ${limit}. Further creep is refused.`);
-  }
+    const report = await evaluate(state, { cwd: io.cwd });
+    if (report.verdict !== 'INCONCLUSIVE') {
+      throw new Error('extend is allowed only after the first INCONCLUSIVE result.');
+    }
 
-  const next = { ...criteriaOf(state) };
-  let changed = false;
+    const contract = state.contract;
+    const extra = { hours: 0, usd: 0, days: 0, deadline: contract.deadline };
 
-  if (hasText(flags.deadline)) {
-    const deadline = parseDate(String(flags.deadline).trim());
-    if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
-    next.deadline = deadline;
-    changed = true;
-  } else if (hasText(flags.days)) {
-    const days = parseNonNegativeNumber(flags.days, 'Days');
-    if (!days) throw new Error('Days must be greater than 0.');
-    const base = next.deadline && next.deadline > todayISO() ? next.deadline : todayISO();
-    next.deadline = addDays(base, days);
-    changed = true;
-  }
+    if (hasText(flags.deadline)) {
+      const deadline = parseDate(String(flags.deadline).trim());
+      if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
+      extra.deadline = deadline;
+    } else if (hasText(flags.days)) {
+      const days = parseNonNegativeNumber(flags.days, 'Days');
+      if (!days) throw new Error('Days must be greater than 0.');
+      extra.days = days;
+      const base = contract.deadline && contract.deadline > todayISO() ? contract.deadline : todayISO();
+      extra.deadline = addDays(base, days);
+    }
 
-  if (hasText(flags.hours)) {
-    const hours = parseNonNegativeNumber(flags.hours, 'Hours');
-    if (!hours) throw new Error('Hours must be greater than 0.');
-    next.maxHours = (next.maxHours ?? 0) + hours;
-    changed = true;
-  }
+    if (hasText(flags.hours)) {
+      extra.hours = parseNonNegativeNumber(flags.hours, 'Hours');
+      if (!extra.hours) throw new Error('Hours must be greater than 0.');
+    }
+    if (hasText(flags.usd)) {
+      extra.usd = parseNonNegativeNumber(flags.usd, 'USD');
+    }
 
-  if (hasText(flags.usd)) {
-    const usd = parseNonNegativeNumber(flags.usd, 'USD');
-    if (usd == null) throw new Error('USD must be a number >= 0.');
-    next.maxUsd = (next.maxUsd ?? 0) + usd;
-    changed = true;
-  }
+    if (!extra.hours && !extra.usd && extra.deadline === contract.deadline) {
+      throw new Error('extend needs at least one of --days, --deadline, --hours, or --usd.');
+    }
+    if (extra.hours > contract.maxExtendHours) {
+      throw new Error(`Extension hours cannot exceed the frozen max of ${contract.maxExtendHours}.`);
+    }
+    if (extra.usd > contract.maxExtendUsd) {
+      throw new Error(`Extension USD cannot exceed the frozen max of ${contract.maxExtendUsd}.`);
+    }
+    if (extra.days > contract.maxExtendDays) {
+      throw new Error(`Extension days cannot exceed the frozen max of ${contract.maxExtendDays}.`);
+    }
+    if (hasText(flags.deadline) && contract.deadline) {
+      const added = daysBetweenSafe(contract.deadline, extra.deadline);
+      if (added > contract.maxExtendDays) {
+        throw new Error(`Extension days cannot exceed the frozen max of ${contract.maxExtendDays}.`);
+      }
+    }
 
-  if (!changed) {
-    throw new Error('extend needs at least one of --days, --deadline, --hours, or --usd.');
-  }
-
-  const record = {
-    at: new Date().toISOString(),
-    reason: String(flags.reason).trim(),
-    from: criteriaOf(state),
-    to: next,
-  };
-  state.extensions.push(record);
-  state.criteriaHistory.push({
-    at: record.at,
-    unauthorized: false,
-    reason: record.reason,
-    from: record.from,
-    to: next,
+    state.extension = {
+      at: new Date().toISOString(),
+      reason: String(flags.reason).trim(),
+      hours: extra.hours,
+      usd: extra.usd,
+      days: extra.days,
+      deadline: extra.deadline,
+    };
+    await saveState(state, io.cwd);
+    const budget = effectiveBudget(state);
+    io.stdout.write(`Extended. Reason recorded: ${state.extension.reason}\n`);
+    io.stdout.write(`Budget now: hours ${budget.maxHours ?? 'none'}, USD ${budget.maxUsd ?? 'none'}, deadline ${budget.deadline ?? 'none'}.\n`);
+    return 0;
   });
-  state.criteria = next;
-  state.authorizedHash = hashCriteria(next);
-  await saveState(state, io.cwd);
-  io.stdout.write(`Extended. Reason recorded: ${record.reason}\n`);
-  return 0;
 }
 
-function warnIfEdited(edited, io) {
-  if (!edited) return;
-  io.stderr.write(
-    'Warning: kill criteria were edited after init. Criteria are meant to be frozen. The change was recorded in criteriaHistory.\n',
-  );
+function daysBetweenSafe(from, to) {
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+}
+
+async function refuseIfTerminal(state, io) {
+  if (state.decision?.verdict === 'KEEP' || state.decision?.verdict === 'DROP') {
+    throw new Error(`${state.decision.verdict} is final. Further results, spend, or extensions are refused.`);
+  }
+  const report = await evaluate(state, { cwd: io.cwd });
+  if (report.verdict === 'KEEP' || report.verdict === 'DROP') {
+    throw new Error(`${report.verdict} is final. Further results, spend, or extensions are refused.`);
+  }
+}
+
+async function refuseIfFollowUpBlocked(state, io) {
+  if (state.results.length === 0) return;
+  const report = await evaluate(state, { cwd: io.cwd });
+  if (report.verdict === 'INCONCLUSIVE' && !state.extension) {
+    throw new Error('INCONCLUSIVE allows one follow-up only after killswitch extend.');
+  }
+}
+
+async function persistDecision(state, io) {
+  const report = await evaluate(state, { cwd: io.cwd });
+  if (report.verdict === 'DROP') {
+    state.decision = {
+      verdict: report.verdict,
+      at: new Date().toISOString(),
+      reason: report.reason,
+    };
+  }
 }

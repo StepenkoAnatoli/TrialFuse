@@ -1,3 +1,5 @@
 node_modules/
 killswitch.json
+killswitch.json.lock
+killswitch.json.*.tmp
 .DS_Store
