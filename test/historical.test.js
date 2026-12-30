@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const BIN = join(here, '..', 'bin', 'killswitch.js');
+const BIN = join(here, '..', 'bin', 'trialfuse.js');
 const fixtures = join(here, 'fixtures', 'historical');
 const run = (cwd, args) => spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
 
@@ -24,7 +24,7 @@ describe('historical persisted decisions from PR #3 merge', () => {
       try {
         const raw = await readFile(join(fixtures, name + '.json'), 'utf8');
         const original = JSON.parse(raw);
-        const path = join(cwd, 'killswitch.json');
+        const path = join(cwd, 'trialfuse.json');
         await writeFile(path, raw);
         const checked = run(cwd, ['check']);
         assert.equal(checked.status, status, checked.stdout + checked.stderr);
@@ -65,7 +65,7 @@ describe('historical persisted decisions from PR #3 merge', () => {
         const original = JSON.parse(fixture);
         tamper(original);
         const raw = JSON.stringify(original);
-        const path = join(cwd, 'killswitch.json');
+        const path = join(cwd, 'trialfuse.json');
         await writeFile(path, raw);
         const checked = run(cwd, ['check']);
         assert.equal(checked.status, 4, checked.stdout + checked.stderr);

@@ -1,16 +1,16 @@
 # Eight bounded Blood contribution decisions (December 30–31, 2026)
 
-This is a small real-use case study of Killswitch v2, not a benchmark against a
+This is a small real-use case study of TrialFuse v2, not a benchmark against a
 manual workflow. The goal was to produce useful evidence for the
 [Blood language](https://github.com/anomalyco/blood) maintainers, not to make
-Killswitch win. Before each investigation the owner approved the scope, a
+TrialFuse win. Before each investigation the owner approved the scope, a
 cash budget of $0, a finite time limit, and no extension. A manual review
 of the evidence was required before a public comment.
 
-The property-replay contract used the merged [PR #2](https://github.com/StepenkoAnatoli/killswitch/pull/2) commit `1e30d53ab07ef3c6975273f1065157b21caaebec`.
-The CSV and TOML value-edit contracts used the merged [PR #3](https://github.com/StepenkoAnatoli/killswitch/pull/3)
+The property-replay contract used the merged [PR #2](https://github.com/StepenkoAnatoli/TrialFuse/pull/2) commit `1e30d53ab07ef3c6975273f1065157b21caaebec`.
+The CSV and TOML value-edit contracts used the merged [PR #3](https://github.com/StepenkoAnatoli/TrialFuse/pull/3)
 commit `7bfd8e7f3a5ae7c5ae4eb736265ad1944867b723`.
-The last five used the merged [PR #4](https://github.com/StepenkoAnatoli/killswitch/pull/4)
+The last five used the merged [PR #4](https://github.com/StepenkoAnatoli/TrialFuse/pull/4)
 commit `c76b5c2c7e82bc3a8941022407deca7446396fcf`. All tests were local against
 Blood v0.0.28 on Linux, with a verified release archive and pinned packages
 where needed. No paid external services.
@@ -61,7 +61,7 @@ The other three investigations stopped without a public report.
 
 ## Decision
 
-Keep Killswitch as an optional local decision tool for real uncertain
+Keep TrialFuse as an optional local decision tool for real uncertain
 investments. Fix only concrete, witnessed defects and usability friction.
 Freeze decision machinery. Do not run dedicated benchmark rounds merely to
 demonstrate value. Future improvements should respond to independently

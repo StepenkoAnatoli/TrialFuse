@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Killswitch exists to protect time and money, not to declare whether an idea is universally good or bad. A failed experiment is not automatically evidence that its hypothesis is false. Yet an inconclusive experiment must not become permission to spend indefinitely.
+TrialFuse exists to protect time and money, not to declare whether an idea is universally good or bad. A failed experiment is not automatically evidence that its hypothesis is false. Yet an inconclusive experiment must not become permission to spend indefinitely.
 
 The unit of decision is a **bounded investment in an exact hypothesis for a named use case**. Preserve the evidence when funding stops. Never delete, archive, merge or disable a repository automatically.
 
@@ -119,4 +119,4 @@ Extend the existing zero-dependency CLI; do not build a project manager or bench
 | Terminal result then a later result or request to extend | refusal; reopening only with distinct owner-approved linked contract |
 | Existing v1 state | original decision semantics unchanged; no implicit migration |
 
-**Owner decision:** approve implementation of this contract, without retroactively reclassifying previous experiments. Keep v2 small enough that Killswitch itself can be evaluated under a frozen Killswitch contract.
+**Owner decision:** approve implementation of this contract, without retroactively reclassifying previous experiments. Keep v2 small enough that TrialFuse itself can be evaluated under a frozen TrialFuse contract.

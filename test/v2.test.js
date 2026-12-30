@@ -7,7 +7,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate, budgetOverrun } from '../src/verdict.js';
 
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'killswitch.js');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Does this improve useful work?',
   '--proof', '15 points at 1.5x', '--test', 'Matched trials', '--metric', 'points',
   '--direction', 'higher', '--min-gain', '15', '--too-small', '5', '--max-overhead', '1.5',
@@ -40,11 +40,11 @@ function verdict(cwd, name, code) {
   assert.match(r.stdout, new RegExp('^' + name + '$', 'm'));
   return r;
 }
-async function state(cwd) { return JSON.parse(await readFile(join(cwd, 'killswitch.json'), 'utf8')); }
+async function state(cwd) { return JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8')); }
 
 describe('validity-first v2 CLI', () => {
   let cwd;
-  beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'killswitch-v2-')); });
+  beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'trialfuse-v2-')); });
   afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
   it('valid timely win is terminal, evidence receipt and next cap preserved', async () => {
     ok(cwd, INIT); verdict(cwd, 'TESTING', 2);
@@ -177,26 +177,26 @@ describe('validity-first v2 CLI', () => {
   });
   it('linked reopening requires a recorded terminal contract and leaves prior state intact', async () => {
     ok(cwd, set(INIT, '--follow-up', 'none')); ok(cwd, CAL); ok(cwd, mid); verdict(cwd, 'PARK', 5);
-    const original = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    const original = await readFile(join(cwd, 'trialfuse.json'), 'utf8');
     const next = join(cwd, 'new'); await mkdir(next);
-    ok(next, [...INIT, '--previous', '../killswitch.json', '--reopen-reason', 'New representative incident'],
+    ok(next, [...INIT, '--previous', '../trialfuse.json', '--reopen-reason', 'New representative incident'],
     );
     const linked = await state(next);
     assert.equal(linked.contract.parent.contractHash, JSON.parse(original).contractHash);
     assert.equal(linked.contract.parent.verdict, 'PARK');
     assert.equal(linked.contract.parent.reopenReason, 'New representative incident');
-    assert.equal(await readFile(join(cwd, 'killswitch.json'), 'utf8'), original);
+    assert.equal(await readFile(join(cwd, 'trialfuse.json'), 'utf8'), original);
   });
   it('invalid saved exposure and modified frozen validity fields fail closed', async () => {
     ok(cwd, INIT); ok(cwd, CAL); ok(cwd, mid);
     const original = await state(cwd);
     const changed = structuredClone(original);
     changed.contract.minExposure = 1;
-    await writeFile(join(cwd, 'killswitch.json'), JSON.stringify(changed));
+    await writeFile(join(cwd, 'trialfuse.json'), JSON.stringify(changed));
     assert.equal(run(cwd, ['check']).status, 4);
     const broken = structuredClone(original);
     broken.results[0].completed = 21;
-    await writeFile(join(cwd, 'killswitch.json'), JSON.stringify(broken));
+    await writeFile(join(cwd, 'trialfuse.json'), JSON.stringify(broken));
     assert.equal(run(cwd, ['check']).status, 4);
   });
   it('v2 extension cannot introduce an unbounded absent deadline or overshoot caps', () => {
@@ -208,7 +208,7 @@ describe('validity-first v2 CLI', () => {
   it('persisted PARK reason cannot be changed into a cached KEEP', async () => {
     ok(cwd, set(INIT, '--follow-up', 'none')); ok(cwd, CAL); ok(cwd, mid); verdict(cwd, 'PARK', 5);
     const modified = await state(cwd); modified.decision.verdict = 'KEEP';
-    await writeFile(join(cwd, 'killswitch.json'), JSON.stringify(modified));
+    await writeFile(join(cwd, 'trialfuse.json'), JSON.stringify(modified));
     assert.equal(run(cwd, ['check']).status, 4);
   });
   it('owner may decline follow-up and PARK without pretending the trial failed', () => {
@@ -232,7 +232,7 @@ describe('validity-first v2 CLI', () => {
     const second = join(cwd, 'new'); await mkdir(second);
     ok(second, INIT); ok(second, CAL); ok(second, mid);
     const altered = await state(second); altered.results[0].observedValidity = 'INVALID';
-    await writeFile(join(second, 'killswitch.json'), JSON.stringify(altered));
+    await writeFile(join(second, 'trialfuse.json'), JSON.stringify(altered));
     assert.equal(run(second, ['check']).status, 4);
   });
   it('explicit invalid trial with no scores cannot become DROP; records blocked exposure', () => {
@@ -354,7 +354,7 @@ describe('validity-first v2 CLI', () => {
     const typo = run(cwd, [...INIT, '--max-trial-tme', '11']);
     assert.equal(typo.status, 4, typo.stdout + typo.stderr);
     assert.match(typo.stderr, /Unknown flag.*--max-trial-tme/);
-    await assert.rejects(readFile(join(cwd, 'killswitch.json')), { code: 'ENOENT' });
+    await assert.rejects(readFile(join(cwd, 'trialfuse.json')), { code: 'ENOENT' });
     ok(cwd, [...INIT, '--max-trial-time', '11']);
     assert.equal((await state(cwd)).contract.maxTrialTime, 11);
     ok(cwd, CAL); ok(cwd, WIN);
@@ -363,7 +363,7 @@ describe('validity-first v2 CLI', () => {
 
   it('receipt is a read-only preview at an exact cap and cannot invalidate completed proof', async () => {
     ok(cwd, INIT); ok(cwd, CAL); ok(cwd, ['log', '2', '--usd', '1']);
-    const path = join(cwd, 'killswitch.json');
+    const path = join(cwd, 'trialfuse.json');
     const before = await readFile(path, 'utf8');
     const dryRun = run(cwd, ['check', '--dry-run']);
     assert.equal(dryRun.status, 4, dryRun.stdout + dryRun.stderr);
