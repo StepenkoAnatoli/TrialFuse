@@ -198,7 +198,7 @@ async function cmdInit(flags, io) {
   const answers = await collectInitAnswers(flags, io);
   const contract = normalizeContract(answers);
   if (version === 2) Object.assign(contract, await normalizeV2Contract({ ...flags, ...answers }, contract, io));
-  else if (V2_INIT_FLAGS.some(key => flags[key] !== undefined)) throw new Error('Validity-first options require --version 2.');
+  else rejectV2Flags(flags);
   const now = new Date().toISOString();
   const hash = hashContract(contract);
   const state = {
@@ -229,6 +229,10 @@ async function cmdInit(flags, io) {
     io.stdout.write(`Drop if: ${contract.dropIf}\n`);
     return 0;
   }, io.stderr);
+}
+
+function rejectV2Flags(flags) {
+  if (V2_INIT_FLAGS.some(key => flags[key] !== undefined)) throw new Error('Validity-first options require --version 2.');
 }
 
 async function collectInitAnswers(flags, io) {
@@ -283,12 +287,16 @@ async function collectInitAnswers(flags, io) {
   for (const [key, check] of Object.entries(ANSWER_CHECKS)) {
     if (hasText(needed[key])) check(needed[key], needed);
   }
+  checkTogether(needed);
+  if (needed.version === '2') await normalizeV2FlagsOnly(flags, io);
+  else rejectV2Flags(flags);
 
   const rl = createInterface({ input: io.stdin, output: io.stdout });
   const prompt = async (key, label, optional = false) => {
-    needed[key] = await ask(rl, io, label, needed[key], {
-      optional, check: (answer) => ANSWER_CHECKS[key]?.(answer, needed),
-    });
+    needed[key] = await ask(rl, io, label, needed[key], { optional, check: (answer) => {
+      if (answer) ANSWER_CHECKS[key]?.(answer, needed);
+      checkTogether({ ...needed, [key]: answer });
+    } });
   };
   try {
     await prompt('project', 'Project name');
@@ -337,9 +345,8 @@ async function ask(rl, io, label, preset, { optional = false, check } = {}) {
   if (hasText(preset)) return String(preset);
   while (true) {
     const answer = (await rl.question(`${label}: `)).trim();
-    if (!answer && optional) return answer;
     try {
-      if (!answer) throw new Error(`${label} is required.`);
+      if (!answer && !optional) throw new Error(`${label} is required.`);
       check(answer);
       return answer;
     } catch (err) {
@@ -348,9 +355,10 @@ async function ask(rl, io, label, preset, { optional = false, check } = {}) {
   }
 }
 
-function oneOf(label, choices) {
+function oneOf(label, choices, anyCase = true) {
   return (value) => {
-    if (!choices.includes(String(value).trim().toLowerCase())) throw new Error(`${label} must be ${choices.join(' or ')}.`);
+    const text = String(value).trim();
+    if (!choices.includes(anyCase ? text.toLowerCase() : text)) throw new Error(`${label} must be ${choices.join(' or ')}.`);
   };
 }
 
@@ -359,19 +367,11 @@ function oneOf(label, choices) {
 const ANSWER_CHECKS = {
   direction: oneOf('Direction', ['higher', 'lower']),
   minGain: (v) => { if (parseScaled(v, 'Minimum gain') <= 0) throw new Error('Minimum gain must be greater than 0.'); },
-  tooSmall: (v, a) => {
-    const units = parseScaled(v, 'Too-small gain');
-    if (units < 0) throw new Error('Too-small gain must be >= 0.');
-    if (hasText(a.minGain) && units > parseScaled(a.minGain, 'Minimum gain')) throw new Error('Too-small gain cannot exceed minimum gain.');
-  },
+  tooSmall: (v) => { if (parseScaled(v, 'Too-small gain') < 0) throw new Error('Too-small gain must be >= 0.'); },
   maxOverhead: (v) => { if (parseScaled(v, 'Max overhead') <= 0) throw new Error('Max overhead must be greater than 0.'); },
   requireCost: oneOf('Require cost', ['yes', 'no']),
   minScore: (v) => { parseScaled(v, 'Min score'); },
-  maxScore: (v, a) => {
-    const range = parseScaled(v, 'Max score') - (hasText(a.minScore) ? parseScaled(a.minScore, 'Min score') : 0);
-    if (range <= 0) throw new Error('Min score must be less than max score.');
-    if (a.version === '2' && hasText(a.minGain) && parseScaled(a.minGain, 'Minimum gain') > range) throw new Error('Minimum gain exceeds the exact score range.');
-  },
+  maxScore: (v) => { parseScaled(v, 'Max score'); },
   deadline: (v) => { if (!parseDate(String(v).trim())) throw new Error('Deadline must be YYYY-MM-DD.'); },
   maxHours: (v) => { if (!parseHourMinutes(v, 'Max hours')) throw new Error('Max hours must be greater than 0.'); },
   maxUsd: (v) => { parseUsdCents(v, 'Max USD'); },
@@ -381,16 +381,28 @@ const ANSWER_CHECKS = {
     const days = parseNonNegativeNumber(v, 'Max extend days');
     if (a.version === '2' && !Number.isSafeInteger(days)) throw new Error('Max extend days must be an integer.');
   },
-  dropMode: (v, a) => {
-    if (!['both', 'gain', 'overhead', 'either'].includes(v)) throw new Error('Drop mode must be both, gain, overhead, or either.');
-    if (['gain', 'either'].includes(v) && hasText(a.tooSmall) && hasText(a.minGain) &&
-        parseScaled(a.tooSmall, 'Too-small gain') >= parseScaled(a.minGain, 'Minimum gain')) {
-      throw new Error('Gain-only DROP and KEEP thresholds must not overlap.');
-    }
-  },
+  dropMode: oneOf('Drop mode', ['both', 'gain', 'overhead', 'either'], false),
   minExposure: (v) => { integerFlag(v, 'Minimum completed exposure', 1); },
   requireEvidence: oneOf('Require evidence', ['yes', 'no']),
 };
+
+// Rules across two or more answers. A rule applies once every answer it needs is
+// known: undefined is not asked yet, an empty minimum score means 0.
+function checkTogether(a) {
+  const units = (key, label) => (hasText(a[key]) ? parseScaled(a[key], label) : null);
+  const minGain = units('minGain', 'Minimum gain');
+  const tooSmall = units('tooSmall', 'Too-small gain');
+  const maxScore = units('maxScore', 'Max score');
+  const minScore = a.minScore === '' ? 0 : units('minScore', 'Min score');
+  if (minGain != null && tooSmall != null) {
+    if (tooSmall > minGain) throw new Error('Too-small gain cannot exceed minimum gain.');
+    if (['gain', 'either'].includes(a.dropMode) && tooSmall === minGain) throw new Error('Gain-only DROP and KEEP thresholds must not overlap.');
+  }
+  if (minScore != null && maxScore != null) {
+    if (minScore >= maxScore) throw new Error('Min score must be less than max score.');
+    if (a.version === '2' && minGain != null && minGain > maxScore - minScore) throw new Error('Minimum gain exceeds the exact score range.');
+  }
+}
 
 function hasText(value) {
   return value !== undefined && value !== null && value !== true && String(value).trim() !== '';
@@ -792,17 +804,11 @@ function integerFlag(value, label, min = 0) {
   return n;
 }
 
-async function normalizeV2Contract(flags, base, io) {
-  const dropMode = flags.dropMode === undefined ? 'both' : requiredText(flags.dropMode, 'Drop mode');
-  if (!['both', 'gain', 'overhead', 'either'].includes(dropMode)) throw new Error('Drop mode must be both, gain, overhead, or either.');
-  if (['gain', 'either'].includes(dropMode) && parseScaled(base.tooSmallGain, 'Too-small gain') >= parseScaled(base.minGain, 'Minimum gain')) throw new Error('Gain-only DROP and KEEP thresholds must not overlap.');
-  const requireEvidence = parseUsed(requiredText(flags.requireEvidence, 'Require evidence')) === 'yes';
+// v2 values that only flags can give, so init can check them before the prompts.
+async function normalizeV2FlagsOnly(flags, io) {
   const maxTrialTime = flags.maxTrialTime === undefined ? null : fromScaled(parseScaled(requiredText(flags.maxTrialTime, 'Max trial time'), 'Max trial time'));
   const maxTrialUsd = flags.maxTrialUsd === undefined ? null : fromCents(parseUsdCents(requiredText(flags.maxTrialUsd, 'Max trial USD'), 'Max trial USD'));
   if (maxTrialTime != null && maxTrialTime < 0) throw new Error('Max trial time must be >= 0.');
-  const scoreRange = parseScaled(base.maxScore, 'Max score') - parseScaled(base.minScore, 'Min score');
-  if (!Number.isSafeInteger(scoreRange) || parseScaled(base.minGain, 'Minimum gain') > scoreRange) throw new Error('Minimum gain exceeds the exact score range.');
-  if (!Number.isSafeInteger(base.maxExtendDays)) throw new Error('Max extend days must be an integer.');
   let parent = null;
   if (flags.previous !== undefined || flags.reopenReason !== undefined) {
     const previous = resolve(io.cwd, requiredText(flags.previous, 'Previous contract file'));
@@ -815,6 +821,18 @@ async function normalizeV2Contract(flags, base, io) {
     parent = { contractHash: state.contractHash, project: state.contract.project, verdict: state.decision.verdict,
       at: state.decision.at, reason: state.decision.reason, hours: spent.hours, usd: spent.usd, reopenReason };
   }
+  return { maxTrialTime, maxTrialUsd, parent };
+}
+
+async function normalizeV2Contract(flags, base, io) {
+  const dropMode = flags.dropMode === undefined ? 'both' : requiredText(flags.dropMode, 'Drop mode');
+  if (!['both', 'gain', 'overhead', 'either'].includes(dropMode)) throw new Error('Drop mode must be both, gain, overhead, or either.');
+  if (['gain', 'either'].includes(dropMode) && parseScaled(base.tooSmallGain, 'Too-small gain') >= parseScaled(base.minGain, 'Minimum gain')) throw new Error('Gain-only DROP and KEEP thresholds must not overlap.');
+  const requireEvidence = parseUsed(requiredText(flags.requireEvidence, 'Require evidence')) === 'yes';
+  const scoreRange = parseScaled(base.maxScore, 'Max score') - parseScaled(base.minScore, 'Min score');
+  if (!Number.isSafeInteger(scoreRange) || parseScaled(base.minGain, 'Minimum gain') > scoreRange) throw new Error('Minimum gain exceeds the exact score range.');
+  if (!Number.isSafeInteger(base.maxExtendDays)) throw new Error('Max extend days must be an integer.');
+  const { maxTrialTime, maxTrialUsd, parent } = await normalizeV2FlagsOnly(flags, io);
   return {
     schemaVersion: 2,
     scope: requiredText(flags.scope, 'Scope (problem, intended users and use case)'),

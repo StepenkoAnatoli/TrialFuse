@@ -160,10 +160,24 @@ describe('init prompts', () => {
     assert.ok(!v1.asked.some(l => l.startsWith('Gain too small')));
   });
 
+  it('waits for the other answer before checking two together', async () => {
+    const signed = await prompted(['--version', '2', '--max-score', '-1'], { ...ANSWERS(), 'Minimum possible': ['', '-1', '-10'] });
+    assert.equal(signed.status, 0, signed.stderr);
+    assert.equal((await state()).contract.minScore, -10);
+    await rm(join(cwd, 'killswitch.json'));
+    const gain = await prompted(['--version', '2', '--too-small', '5', '--max-score', '10', '--min-score', '0', '--drop-mode', 'gain'],
+      { ...ANSWERS(), 'Minimum gain': ['3', '5', '11', '6'] });
+    assert.equal(gain.status, 0, gain.stderr);
+    assert.equal((await state()).contract.minGain, 6);
+  });
+
   it('stops before the first question for a bad flag or an existing contract', async () => {
-    const bad = await prompted(['--version', '2', '--min-gain', 'two'], ANSWERS());
-    assert.equal(bad.status, 4);
-    assert.deepEqual(bad.asked, []);
+    for (const flags of [['--version', '2', '--min-gain', 'two'], ['--version', '2', '--previous', 'missing/killswitch.json', '--reopen-reason', 'r'],
+      ['--version', '2', '--max-trial-time', '-1'], ['--scope', 's']]) {
+      const bad = await prompted(flags, ANSWERS());
+      assert.equal(bad.status, 4, flags.join(' '));
+      assert.deepEqual(bad.asked, []);
+    }
     await writeFile(join(cwd, 'killswitch.json'), '{}');
     const existing = await prompted(['--version', '2'], ANSWERS());
     assert.equal(existing.status, 4);
