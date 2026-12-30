@@ -24,7 +24,7 @@ npm install -g github:StepenkoAnatoli/TrialFuse
 trialfuse init --version 2
 ```
 
-Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. The published 0.2.0 predates the minute-input and interactive-init improvements described below; use the repository version for those fixes until a newer package is published.
+Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. Version 0.2.1 includes the minute-input and interactive-init improvements described below. If you are using 0.2.0, update with `npm install -g trialfuse@0.2.1` once the release is available.
 
 ## What real use taught us
 

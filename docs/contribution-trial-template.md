@@ -35,9 +35,8 @@ it cannot decide whether a contribution is novel or worthwhile.
 The following assumes a fresh directory and a locally available `trialfuse` CLI.
 Replace the example's identified need, release and controls with your actual
 findings before running init (including the capitalized placeholders). Use exact
-minute input with the current CLI (`12m`, `log 1m`). The published 0.2.0
-release predates minute suffixes; use the current repository version or the
-older decimal-hour equivalents (`0.2` hours and whole compatible increments).
+minute input with the current CLI (`12m`, `log 1m`). Version 0.2.1 supports minute suffixes;
+version 0.2.0 requires the older decimal-hour equivalents (`0.2` hours and whole compatible increments).
 
 ```sh
 trialfuse init --version 2 \
