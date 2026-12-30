@@ -1,6 +1,10 @@
-# killswitch
+![An hourglass wired to an open switch](assets/trialfuse.webp)
+
+# TrialFuse
 
 Decide early whether a project is worth continuing. Freeze the experiment and budget on day one. **Validity-first v2** separates an invalid test from a failed idea, while still stopping unproven spending. Legacy v1 contracts retain their original semantics.
+
+Existing projects should rename their contract file to `trialfuse.json` in the same directory before running TrialFuse. Keep its contents unchanged.
 
 ## Why
 
@@ -8,10 +12,10 @@ Set kill criteria before you build. Tiny gains plus high overhead means drop. A 
 
 ## Validity-first v2 quickstart (recommended for new projects)
 
-Use Node.js 20+ from a clone (Node 20.0.0 and current LTS are the CI matrix targets on Linux, macOS and Windows). The numbers are examples; choose meaningful thresholds and a cheap, representative test for your own hypothesis. Explicit `--version 2` opts into the new contract. With a terminal, `node bin/killswitch.js init --version 2` prompts for required fields.
+Use Node.js 20+ from a clone (Node 20.0.0 and current LTS are the CI matrix targets on Linux, macOS and Windows). The numbers are examples; choose meaningful thresholds and a cheap, representative test for your own hypothesis. Explicit `--version 2` opts into the new contract. With a terminal, `node bin/trialfuse.js init --version 2` prompts for required fields.
 
 ```sh
-node bin/killswitch.js init --version 2 \
+node bin/trialfuse.js init --version 2 \
   --project Demo \
   --scope "Developers reviewing repeated evidence handoffs" \
   --question "Does the checker improve supported decisions?" \
@@ -33,16 +37,16 @@ node bin/killswitch.js init --version 2 \
 
 # Illustrative local files; in an actual run retain real evidence, not invented logs.
 # calibration.txt and trial.txt must exist before these commands.
-node bin/killswitch.js log 0.5 --note "Calibration and paired test"
-node bin/killswitch.js calibrate --status pass --note "Controls and representativeness checked" --evidence calibration.txt
-node bin/killswitch.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 \
+node bin/trialfuse.js log 0.5 --note "Calibration and paired test"
+node bin/trialfuse.js calibrate --status pass --note "Controls and representativeness checked" --evidence calibration.txt
+node bin/trialfuse.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 \
   --used yes --validity valid --validity-reason "Frozen checks met" \
   --assigned 10 --completed 10 --evidence trial.txt --note "Matched results" --salvage "Retain the reference checker"
-node bin/killswitch.js check
-node bin/killswitch.js receipt
+node bin/trialfuse.js check
+node bin/trialfuse.js receipt
 ```
 
-All flags use the documented kebab-case names. Unknown, duplicate, misplaced or valueless flags and unexpected positional arguments return exit 4 without applying the command. Use `--flag=value` if a text value begins with a hyphen. Run `killswitch help` for available options.
+All flags use the documented kebab-case names. Unknown, duplicate, misplaced or valueless flags and unexpected positional arguments return exit 4 without applying the command. Use `--flag=value` if a text value begins with a hyphen. Run `trialfuse help` for available options.
 
 ### V2 rules
 
@@ -65,7 +69,7 @@ A result reports **VALID** or **INVALID** with a reason, separately from the che
 - Spending is manually logged, not intercepted; a log records actual spend even when it exceeds a limit. At a positive cap, `check` without proof may PARK; record already-completed timely proof before closing the contract. A $0 money cap allows free work within the time/deadline cap. V2 deadlines are inclusive UTC dates so a timezone change cannot move the recorded decision boundary. No late winning result can KEEP. A late finding may be noted using `audit`.
 - Optional frozen absolute guardrails `--max-trial-time N` (same unit as paired time) and `--max-trial-usd N` supplement ratios for positive baselines; for a zero baseline they replace the undefined ratio for that measure. Absolute USD requires a cost pair.
 - `park --reason TEXT` declines further investment without inventing a failed experiment. `receipt` exports the contract, budget, spend, evidence hashes, trial validity, decision, salvage notes and next action as read-only local JSON. It never closes the contract: if no terminal decision has been recorded, `actionIsPreview: true` means the computed action is a preview. Use `check` to deliberately finalize a computed terminal action after recording any admissible completed proof. `audit --note TEXT [--evidence FILE]` adds a post-decision note without rewriting the original; changed/deleted evidence is warned about. Suspend reliance on a result until independently resolved. Do not publish receipts containing private paths or notes.
-- Reopening requires a separate directory and explicit new contract: run v2 init there with `--previous ../old/killswitch.json --reopen-reason "material new evidence"` and the complete new criteria/budget. The prior contract must have a recorded terminal decision. Its identity, verdict, reason and aggregate spend are linked without editing it. The tool cannot authenticate the human owner or establish that the reason is genuinely new.
+- Reopening requires a separate directory and explicit new contract: run v2 init there with `--previous ../old/trialfuse.json --reopen-reason "material new evidence"` and the complete new criteria/budget. The prior contract must have a recorded terminal decision. Its identity, verdict, reason and aggregate spend are linked without editing it. The tool cannot authenticate the human owner or establish that the reason is genuinely new.
 - The CLI remains local, deterministic, and dependency-free. There is no service, AI, automated scoring, external authorization, repo manipulation, or automatic restart. The human owns calibration quality, manual truth claims and opportunity selection. Hashes check bytes relative to the stored receipt, not scientific validity or tamper-proof history.
 
 See the [approved design](docs/validity-first-decision.md) and [implementation decisions](docs/DECISIONS.md).
@@ -79,7 +83,7 @@ See the [approved design](docs/validity-first-decision.md) and [implementation d
 The numbers below are example settings, not universal defaults. `init` asks for your own bars.
 
 ```sh
-npx --yes github:StepenkoAnatoli/killswitch init \
+npx --yes github:StepenkoAnatoli/TrialFuse init \
   --project Demo \
   --question "Does the tool beat baseline by 15 points at <=1.5x overhead?" \
   --proof "Gain of at least 15 points with overhead at most 1.5x" \
@@ -100,19 +104,19 @@ npx --yes github:StepenkoAnatoli/killswitch init \
   --max-extend-days 7 \
   --drop-if "The cheap test misses the drop line"
 
-npx --yes github:StepenkoAnatoli/killswitch log 2 --usd 1 --note "cheap test"
-npx --yes github:StepenkoAnatoli/killswitch result \
+npx --yes github:StepenkoAnatoli/TrialFuse log 2 --usd 1 --note "cheap test"
+npx --yes github:StepenkoAnatoli/TrialFuse result \
   --baseline 70 --with-it 88 \
   --baseline-time 10 --with-it-time 12 \
   --used yes --note "paired cheap test"
-npx --yes github:StepenkoAnatoli/killswitch check
+npx --yes github:StepenkoAnatoli/TrialFuse check
 ```
 
 From a clone:
 
 ```sh
 DEADLINE=$(node -e "const d=new Date(); d.setDate(d.getDate()+14); console.log(d.toISOString().slice(0,10))")
-node bin/killswitch.js init \
+node bin/trialfuse.js init \
   --project Demo \
   --question "Does the tool beat baseline by 15 points at <=1.5x overhead?" \
   --proof "Gain of at least 15 points with overhead at most 1.5x" \
@@ -132,14 +136,14 @@ node bin/killswitch.js init \
   --max-extend-usd 10 \
   --max-extend-days 7 \
   --drop-if "The cheap test misses the drop line"
-node bin/killswitch.js log 2 --usd 1 --note "cheap test"
-node bin/killswitch.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 --used yes --note "paired cheap test"
-node bin/killswitch.js check
+node bin/trialfuse.js log 2 --usd 1 --note "cheap test"
+node bin/trialfuse.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 --used yes --note "paired cheap test"
+node bin/trialfuse.js check
 ```
 
 `check` prints the original question, a verdict, the reason, budget used, and how far the budget grew from the original. Exit codes: `0` KEEP, `1` DROP, `2` TESTING, `3` INCONCLUSIVE, `4` error.
 
-`killswitch init` with no flags asks the same questions interactively.
+`trialfuse init` with no flags asks the same questions interactively.
 
 ## Legacy v1 state machine
 
@@ -160,7 +164,7 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 
 ## Legacy v1 commands
 
-- `init` writes `killswitch.json` and stores a SHA-256 of the frozen contract, including the aggregation receipt and the maximum follow-up extension.
+- `init` writes `trialfuse.json` and stores a SHA-256 of the frozen contract, including the aggregation receipt and the maximum follow-up extension.
 - `log <hours> [--usd N] [--note ...]` appends spend. Hours must convert to whole minutes and money to whole cents; extra precision such as `$1.005` is rejected.
 - `result` records baseline vs with-it scores, a complete time pair, optional cost pair, whether the thing was actually used, the frozen aggregation receipt, and an optional evidence file hash. `result fail` records the drop condition. A second completed trial that does not KEEP is DROP.
 - `check` computes gain and overhead from the frozen contract, then prints the verdict.
