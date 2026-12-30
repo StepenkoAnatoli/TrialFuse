@@ -1,6 +1,6 @@
 # Fifty contracts scored by somebody else
 
-December 31, 2026. Fifty open bug reports in [Blood](https://github.com/anomalyco/blood), a compiler, each with its own frozen contract (the tool was still called Killswitch, commit `b25eea9`). The question was always the same: is there something new about this bug that is worth telling its maintainers? This run is separate from the fifty trials in [pull request 6](https://github.com/StepenkoAnatoli/TrialFuse/pull/6): here somebody other than the finder gave the score, and no bug is in both. Nothing was posted on Blood from this run.
+December 31, 2026. Fifty open bug reports in [Blood](https://github.com/anomalyco/blood), a compiler, each with its own frozen contract (the tool was still called Killswitch, commit `b25eea9`). The question was always the same: is there something new about this bug that is worth telling its maintainers? This run is separate from the fifty trials in [pull request 6](https://github.com/StepenkoAnatoli/TrialFuse/pull/6): here somebody other than the finder gave the score, and no bug is in both. Three findings were posted on Blood afterwards, each approved by the owner: [7639](https://github.com/anomalyco/blood/issues/7639#issuecomment-8237480326), [11949](https://github.com/anomalyco/blood/issues/11949#issuecomment-8237480333) and [11726](https://github.com/anomalyco/blood/issues/11726#issuecomment-8237480334).
 
 ## How it was done
 
