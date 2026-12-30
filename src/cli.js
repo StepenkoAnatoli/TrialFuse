@@ -233,8 +233,11 @@ async function cmdInit(flags, io) {
 }
 
 function rejectV2Flags(flags) {
-  if (V2_INIT_FLAGS.some(key => flags[key] !== undefined)) throw new Error('Validity-first options require --version 2.');
+  const given = V2_INIT_FLAGS.filter(key => flags[key] !== undefined).map(flagName);
+  if (given.length) throw new Error(`Validity-first options ${given.join(', ')} need --version 2.`);
 }
+
+const flagName = (key) => `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 
 async function collectInitAnswers(flags, io) {
   const needed = {
@@ -267,23 +270,23 @@ async function collectInitAnswers(flags, io) {
     'minGain', 'tooSmall', 'maxOverhead', 'aggregation', 'requireCost',
     'maxScore', 'dropIf', 'maxExtendHours', 'maxExtendUsd', 'maxExtendDays',
   ];
+  // Stop before anything else, and before the questions. cmdInit checks again under the lock.
+  if (await access(filePath(io.cwd)).then(() => true, () => false)) {
+    throw new Error(`${FILE_NAME} already exists. Criteria are frozen at init.`);
+  }
   const missingRequired = required.filter((key) => !hasText(needed[key]));
   const hasBudgetFlag = hasText(needed.deadline) || hasText(needed.maxHours);
   const interactive = Boolean(io.stdin.isTTY);
 
   if ((missingRequired.length > 0 || !hasBudgetFlag || !hasText(needed.maxUsd)) && !interactive) {
-    const missing = [...missingRequired];
-    if (!hasBudgetFlag) missing.push('deadline and/or max-hours');
-    if (!hasText(needed.maxUsd)) missing.push('max-usd');
+    const missing = missingRequired.map(flagName);
+    if (!hasBudgetFlag) missing.push('--deadline and/or --max-hours');
+    if (!hasText(needed.maxUsd)) missing.push('--max-usd');
     throw new Error(`init needs flags when stdin is not a TTY. Missing: ${missing.join(', ')}.`);
   }
 
   if (!interactive) return needed;
 
-  // Stop before the questions, not after them. cmdInit checks again under the lock.
-  if (await access(filePath(io.cwd)).then(() => true, () => false)) {
-    throw new Error(`${FILE_NAME} already exists. Criteria are frozen at init.`);
-  }
   // Flags given beside the prompts are checked first, before anything is typed.
   for (const [key, check] of Object.entries(ANSWER_CHECKS)) {
     if (hasText(needed[key])) check(needed[key], needed);
@@ -373,7 +376,7 @@ const ANSWER_CHECKS = {
   requireCost: oneOf('Require cost', ['yes', 'no']),
   minScore: (v) => { parseScaled(v, 'Min score'); },
   maxScore: (v) => { parseScaled(v, 'Max score'); },
-  deadline: (v) => { if (!parseDate(String(v).trim())) throw new Error('Deadline must be YYYY-MM-DD.'); },
+  deadline: (v, a) => { parseNewDeadline(v, a.version); },
   maxHours: (v) => { if (!parseHourMinutes(v, 'Max hours')) throw new Error('Max hours must be greater than 0.'); },
   maxUsd: (v) => { parseUsdCents(v, 'Max USD'); },
   maxExtendHours: (v) => { parseHourMinutes(v, 'Max extend hours'); },
@@ -403,6 +406,17 @@ function checkTogether(a) {
     if (minScore >= maxScore) throw new Error('Min score must be less than max score.');
     if (a.version === '2' && minGain != null && minGain > maxScore - minScore) throw new Error('Minimum gain exceeds the exact score range.');
   }
+}
+
+// A new contract must not be over before it starts. The day is counted as check
+// counts it: UTC for v2, local for v1.
+function parseNewDeadline(value, version) {
+  const deadline = parseDate(String(value).trim());
+  if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
+  if (deadline < (version === '2' ? new Date().toISOString().slice(0, 10) : todayISO())) {
+    throw new Error(`Deadline ${deadline} has already passed.`);
+  }
+  return deadline;
 }
 
 function hasText(value) {
@@ -439,8 +453,7 @@ function normalizeContract(answers) {
 
   let deadline = null;
   if (hasText(answers.deadline)) {
-    deadline = parseDate(String(answers.deadline).trim());
-    if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
+    deadline = parseNewDeadline(answers.deadline, answers.version);
   }
 
   const maxHoursMinutes = hasText(answers.maxHours) ? parseHourMinutes(answers.maxHours, 'Max hours') : null;
@@ -511,7 +524,7 @@ async function cmdLog(rest, flags, io) {
       throw new Error('No further spending until the frozen follow-up is approved via extend.');
     }
     await saveState(state, io.cwd);
-    io.stdout.write(`Logged ${formatMinutes(minutes)}${minutes % 3 === 0 ? 'h' : ''}` + (usd ? ` and $${usd}` : '') + '.\n');
+    io.stdout.write(`Logged ${/[hm]/.test(rest[0]) ? rest[0].trim() : `${hours}h`}` + (usd ? ` and $${usd}` : '') + '.\n');
     return 0;
   });
 }
@@ -551,6 +564,7 @@ async function cmdResult(rest, flags, io) {
       await persistDecision(state, io);
       await saveState(state, io.cwd);
       io.stdout.write(`Recorded result: ${outcome}.\n`);
+      warnIfInvalid(state, io);
       return 0;
     }
 
@@ -571,7 +585,7 @@ async function cmdResult(rest, flags, io) {
       throw new Error('result requires a complete --baseline-time and --with-it-time pair.');
     }
     if (baselineTimeUnits < 0 || (baselineTimeUnits === 0 && !(state.version === 2 && contract.maxTrialTime != null))) {
-      throw new Error('Baseline time must be greater than 0 so the overhead ratio is defined.');
+      throw new Error(`Baseline time must be greater than 0 so the overhead ratio is defined.${state.version === 2 && baselineTimeUnits === 0 ? ' A baseline of 0 needs --max-trial-time, which can only be set at init.' : ''}`);
     }
     if (withItTimeUnits < 0) throw new Error('With-it time must be a number >= 0.');
     const baselineTime = fromScaled(baselineTimeUnits);
@@ -612,8 +626,14 @@ async function cmdResult(rest, flags, io) {
     await saveState(state, io.cwd);
     const gainUnits = contract.direction === 'lower' ? baselineUnits - withItUnits : withItUnits - baselineUnits;
     io.stdout.write(`Recorded result: baseline ${baseline}, with-it ${withIt}, gain ${fromScaled(gainUnits)}, used ${entry.used}.\n`);
+    warnIfInvalid(state, io);
     return 0;
   });
+}
+
+function warnIfInvalid(state, io) {
+  const latest = state.results.at(-1);
+  if (latest.observedValidity === 'INVALID') io.stdout.write(`Trial: INVALID; ${latest.observedReason} This attempt is used.\n`);
 }
 
 function assertScore(valueUnits, label, contract) {
@@ -881,6 +901,9 @@ async function cmdCalibrate(flags, io) {
     await refuseIfFollowUpBlocked(state, io);
     const attempt = state.results.length;
     if (state.calibrations.some(c => c.attempt === attempt)) throw new Error('This attempt already has a recorded calibration.');
+    if (status === 'pass' && state.contract.requireEvidence && flags.evidence === undefined) {
+      throw new Error('This contract requires evidence. Add --evidence FILE; nothing was recorded.');
+    }
     const evidence = await optionalEvidence(flags, io);
     const verified = evidence && (await evidenceStatus({ evidence }, io.cwd)).ok;
     if (status === 'pass' && (!state.contract.requireEvidence || verified) && (!evidence || verified)) {

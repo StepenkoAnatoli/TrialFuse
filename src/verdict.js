@@ -71,8 +71,7 @@ export function budgetGrowth(state) {
       parts.push(`deadline ${original.deadline ?? 'none'} → ${current.deadline ?? 'none'}`);
     }
   }
-  const suffix = state.extension ? '1 extension' : 'unchanged from original';
-  return `${parts.join(', ') || 'no budget set'} (${suffix})`;
+  return `${parts.join(', ') || 'no budget set'}${state.extension ? ' (1 extension)' : ''}`;
 }
 
 function growthPart(label, from, to, prefix, format = formatNumber) {

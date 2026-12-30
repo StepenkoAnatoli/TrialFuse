@@ -3,6 +3,7 @@ import { access, link, open, readFile, rename, unlink, writeFile } from 'node:fs
 import { resolve } from 'node:path';
 
 export const FILE_NAME = 'trialfuse.json';
+const OLD_FILE_NAME = 'killswitch.json';
 export const LOCK_NAME = 'trialfuse.json.lock';
 
 export const CONTRACT_KEYS = [
@@ -312,7 +313,10 @@ export async function loadState(cwd = process.cwd()) {
     raw = await readFile(path, 'utf8');
   } catch (err) {
     if (err && err.code === 'ENOENT') {
-      const error = new Error(`No ${FILE_NAME} in this directory. Run trialfuse init first.`);
+      const old = await access(resolve(cwd, OLD_FILE_NAME)).then(() => true, () => false);
+      const error = new Error(old
+        ? `No ${FILE_NAME} in this directory, but ${OLD_FILE_NAME} is here. Rename it to ${FILE_NAME} to go on with that contract.`
+        : `No ${FILE_NAME} in this directory. Run trialfuse init first.`);
       error.code = 'NO_FILE';
       throw error;
     }

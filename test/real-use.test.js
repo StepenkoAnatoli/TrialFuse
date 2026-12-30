@@ -232,3 +232,79 @@ describe('init prompts', () => {
     assert.deepEqual(existing.asked, []);
   });
 });
+
+// Problems met while fifty Blood bugs each had a contract (docs/DECISIONS.md, item 10).
+describe('what fifty contracts showed', () => {
+  freshFolder();
+  const EVIDENCE = set(INIT, '--require-evidence', 'yes');
+  const SCORE = ['result', '--baseline', '50', '--with-it', '80', '--baseline-time', '10', '--with-it-time', '11',
+    '--used', 'yes', '--validity', 'valid', '--validity-reason', 'r', '--assigned', '1', '--completed', '1', '--note', 'n'];
+
+  it('refuses a passing calibration without its required evidence instead of using up the attempt', async () => {
+    ok(EVIDENCE);
+    const refused = run(['calibrate', '--status', 'pass', '--note', 'n']);
+    assert.equal(refused.status, 4);
+    assert.match(refused.stderr, /--evidence FILE/);
+    assert.equal((await state()).results.length, 0);
+    await writeFile(join(cwd, 'proof.txt'), 'proof');
+    ok(['calibrate', '--status', 'pass', '--note', 'n', '--evidence', 'proof.txt']);
+    ok([...SCORE, '--evidence', 'proof.txt']);
+    assert.equal(run(['check']).status, 0);
+  });
+
+  it('says at once when a recorded result is INVALID, and why', () => {
+    ok(INIT);
+    assert.match(ok(SCORE).stdout, /^Trial: INVALID; No verified calibration for this attempt\. .*attempt is used\.$/m);
+    ok(['extend', '--eligible', 'yes', '--reason', 'r']);
+    ok(['calibrate', '--status', 'pass', '--note', 'n']);
+    assert.doesNotMatch(ok(SCORE).stdout, /INVALID/);
+  });
+
+  it('refuses a deadline that has already passed, in flags and at the prompt', () => {
+    for (const args of [[...INIT, '--deadline', '2020-01-01'], [...INIT.filter((x, i) => !(i === 1 || i === 2)).slice(0, INIT.indexOf('--scope') - 2), '--deadline', '2020-01-01']]) {
+      const r = run(args);
+      assert.equal(r.status, 4, r.stdout);
+      assert.match(r.stderr, /Deadline 2020-01-01 has already passed/);
+    }
+    ok([...INIT, '--deadline', new Date().toISOString().slice(0, 10)]);
+  });
+
+  it('names the flag that a zero baseline time needs', () => {
+    ok(INIT);
+    ok(['calibrate', '--status', 'pass', '--note', 'n']);
+    const r = run(set(SCORE, '--baseline-time', '0'));
+    assert.equal(r.status, 4);
+    assert.match(r.stderr, /--max-trial-time/);
+  });
+
+  it('ends quietly and frees the lock when the reader of its output is gone', async () => {
+    ok(INIT);
+    for (const command of ['check', 'receipt', 'help']) {
+      const child = spawn(process.execPath, [BIN, command], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      child.stdout.destroy();
+      let stderr = '';
+      child.stderr.on('data', (d) => { stderr += d; });
+      await new Promise((done) => { child.on('close', done); });
+      assert.equal(stderr, '', command);
+      assert.deepEqual((await readdir(cwd)), ['trialfuse.json'], command);
+    }
+  });
+
+  it('names what is wrong: the flag, the existing contract, the file under its old name', async () => {
+    const without = INIT.filter((x, i) => x !== '--max-overhead' && INIT[i - 1] !== '--max-overhead');
+    assert.match(run(without).stderr, /Missing: --max-overhead\./);
+    const v1 = INIT.filter((x, i) => i !== 1 && i !== 2).slice(0, INIT.indexOf('--scope') - 2);
+    assert.match(run([...v1, '--follow-up', 'none', '--drop-mode', 'gain']).stderr, /--follow-up, --drop-mode need --version 2/);
+    await writeFile(join(cwd, 'killswitch.json'), '{}');
+    assert.match(run(['check']).stderr, /killswitch\.json.*[Rr]ename it to trialfuse\.json/);
+    ok(INIT);
+    assert.match(run(['init', '--version', '2']).stderr, /already exists/);
+  });
+
+  it('writes back logged minutes as they were typed and says "unchanged" once', () => {
+    ok([...INIT, '--deadline', '2999-01-01']);
+    assert.equal(ok(['log', '9m']).stdout, 'Logged 9m.\n');
+    assert.equal(ok(['log', '0.05']).stdout, 'Logged 0.05h.\n');
+    assert.match(run(['check']).stdout, /^Budget growth: hours 2 \(unchanged\), money \$0 \(unchanged\), deadline 2999-01-01 \(unchanged\)$/m);
+  });
+});
