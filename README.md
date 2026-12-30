@@ -10,6 +10,33 @@ Existing projects should rename their contract file to `trialfuse.json` in the s
 
 Set kill criteria before you build. Tiny gains plus high overhead means drop. A project that drags on for weeks before being dropped has already spent the budget the rule was meant to save.
 
+## Install and use
+
+Requires Node.js 20 or newer. The published package is [trialfuse on npm](https://www.npmjs.com/package/trialfuse).
+
+```sh
+# Latest published release
+npm install -g trialfuse
+trialfuse help
+
+# To use the current repository version, including the newer field-use fixes:
+npm install -g github:StepenkoAnatoli/TrialFuse
+trialfuse init --version 2
+```
+
+Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. The published 0.2.0 predates the minute-input and interactive-init improvements described below; use the repository version for those fixes until a newer package is published.
+
+## What real use taught us
+
+Two separate 50-trial field investigations exercised the decision process against existing Blood compiler issues.
+
+| Trial set | KEEP | DROP | PARK | Still open (v1) |
+|---|---:|---:|---:|---:|
+| [First 50](docs/field-trial-blood-50.md) | 37 | 9 | 4 | 0 |
+| [Separately scored 50](docs/field-trial-blood-scored.md) | 27 | 2 | 19 | 2 |
+
+These are scoped investment decisions, not counts of new bugs or proof that the CLI outperforms manual judgment. Independent scoring exposed overly easy KEEP criteria. The field-use fixes support exact minute input (`log 7m`), improved interactive validation, explicit invalid outcomes, and safer persistence on filesystems without hard links. For a practical example of stronger evidence criteria, see the [bounded contribution trial](docs/contribution-trial-template.md).
+
 ## Validity-first v2 quickstart (recommended for new projects)
 
 Use Node.js 20+ from a clone (Node 20.0.0 and current LTS are the CI matrix targets on Linux, macOS and Windows). The numbers are examples; choose meaningful thresholds and a cheap, representative test for your own hypothesis. Explicit `--version 2` opts into the new contract. With a terminal, `node bin/trialfuse.js init --version 2` prompts for required fields.
@@ -37,7 +64,7 @@ node bin/trialfuse.js init --version 2 \
 
 # Illustrative local files; in an actual run retain real evidence, not invented logs.
 # calibration.txt and trial.txt must exist before these commands.
-node bin/trialfuse.js log 0.5 --note "Calibration and paired test"
+node bin/trialfuse.js log 30m --note "Calibration and paired test"
 node bin/trialfuse.js calibrate --status pass --note "Controls and representativeness checked" --evidence calibration.txt
 node bin/trialfuse.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 \
   --used yes --validity valid --validity-reason "Frozen checks met" \
@@ -72,7 +99,13 @@ A result reports **VALID** or **INVALID** with a reason, separately from the che
 - Reopening requires a separate directory and explicit new contract: run v2 init there with `--previous ../old/trialfuse.json --reopen-reason "material new evidence"` and the complete new criteria/budget. The prior contract must have a recorded terminal decision. Its identity, verdict, reason and aggregate spend are linked without editing it. The tool cannot authenticate the human owner or establish that the reason is genuinely new.
 - The CLI remains local, deterministic, and dependency-free. There is no service, AI, automated scoring, external authorization, repo manipulation, or automatic restart. The human owns calibration quality, manual truth claims and opportunity selection. Hashes check bytes relative to the stored receipt, not scientific validity or tamper-proof history.
 
-See the [approved design](docs/validity-first-decision.md) and [implementation decisions](docs/DECISIONS.md).
+See the [approved design](docs/validity-first-decision.md), [implementation decisions](docs/DECISIONS.md), [first eight real-use trials](docs/field-trial-blood-2026-12-30.md), [50-trial follow-up](docs/field-trial-blood-50.md), and [separately scored trials](docs/field-trial-blood-scored.md).
+
+### Avoid easy KEEP decisions
+
+For contributions to existing issues, decide what *materially new, useful evidence* would justify the next investment before testing. A repeat of an already established fact is not automatically a win. Use the [worked bounded contribution trial](docs/contribution-trial-template.md) for a binary novelty rubric, passing controls, and separate KEEP/DROP/PARK examples. The owner judges novelty; no new scoring machinery is required.
+
+When using `--evidence`, the hash covers only the selected file, not files or URLs mentioned in its text. Include actual relevant output in one evidence file, hash a retained archive, or independently verify each referenced file against a manifest. A verified hash does not establish that a claim is true.
 
 ### Reading exact guardrails
 
