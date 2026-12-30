@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate, budgetOverrun } from '../src/verdict.js';
+import { hashContract } from '../src/store.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Does this improve useful work?',
@@ -226,7 +227,10 @@ describe('validity-first v2 CLI', () => {
     assert.equal((await state(cwd)).extension, null);
   });
   it('deadline expiry without timely proof PARKs; v2 trial observation cannot be rewritten', async () => {
-    ok(cwd, [...INIT, '--deadline', '2000-01-01']);
+    ok(cwd, [...INIT, '--deadline', '2999-01-01']);
+    // init refuses a past deadline, so age the contract on disk.
+    const aged = await state(cwd); aged.contract.deadline = '2000-01-01'; aged.contractHash = hashContract(aged.contract);
+    await writeFile(join(cwd, 'trialfuse.json'), JSON.stringify(aged));
     verdict(cwd, 'PARK', 5);
     assert.equal(run(cwd, WIN).status, 4);
     const second = join(cwd, 'new'); await mkdir(second);
