@@ -34,8 +34,10 @@ it cannot decide whether a contribution is novel or worthwhile.
 
 The following assumes a fresh directory and a locally available `trialfuse` CLI.
 Replace the example's identified need, release and controls with your actual
-findings before running init (including the capitalized placeholders). The decimal-hour value works with the historical
-CLI; PR #5 adds exact minute input, including `12m` and `log 1m`.
+findings before running init (including the capitalized placeholders). Use exact
+minute input with the current CLI (`12m`, `log 1m`). The published 0.2.0
+release predates minute suffixes; use the current repository version or the
+older decimal-hour equivalents (`0.2` hours and whole compatible increments).
 
 ```sh
 trialfuse init --version 2 \
@@ -51,7 +53,7 @@ trialfuse init --version 2 \
   --aggregation "0=no material new reproducer; 1=new useful missing reproducer with passing control and two repeats; baseline review vs investigation elapsed seconds" \
   --validity-checks "Exact RELEASE_SHA, CONTROL_EXPECTATION, two agreeing repeats, documented expected behavior, independent novelty review" \
   --opportunity "One eligible issue with a verified missing reproducer" --min-exposure 1 \
-  --max-hours 0.2 --max-usd 0 \
+  --max-hours 12m --max-usd 0 \
   --max-extend-hours 0 --max-extend-usd 0 --max-extend-days 0 \
   --follow-up none --drop-if "Verified unacceptable operational harm" \
   --reopen-when "A maintainer requests distinct evidence or a new release changes behavior" \
@@ -88,7 +90,7 @@ numbers solely to show the CLI syntax. Use your actual measured amounts and
 reviewed score instead.
 
 ```sh
-trialfuse log 0.1 --note "Six minutes spent across review, control and investigation"
+trialfuse log 6m --note "Six minutes spent across review, control and investigation"
 trialfuse calibrate --status pass --note "Frozen controls checked" --evidence calibration.txt
 trialfuse result --baseline 0 --with-it 1 --baseline-time 60 --with-it-time 180 \
   --used yes --validity valid --validity-reason "All frozen checks and novelty review met" \

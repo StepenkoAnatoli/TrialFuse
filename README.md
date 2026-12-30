@@ -10,6 +10,33 @@ Existing projects should rename their contract file to `trialfuse.json` in the s
 
 Set kill criteria before you build. Tiny gains plus high overhead means drop. A project that drags on for weeks before being dropped has already spent the budget the rule was meant to save.
 
+## Install and use
+
+Requires Node.js 20 or newer. The published package is [trialfuse on npm](https://www.npmjs.com/package/trialfuse).
+
+```sh
+# Latest published release
+npm install -g trialfuse
+trialfuse help
+
+# To use the current repository version, including the newer field-use fixes:
+npm install -g github:StepenkoAnatoli/TrialFuse
+trialfuse init --version 2
+```
+
+Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. The published 0.2.0 predates the minute-input and interactive-init improvements described below; use the repository version for those fixes until a newer package is published.
+
+## What real use taught us
+
+Two separate 50-trial field investigations exercised the decision process against existing Blood compiler issues.
+
+| Trial set | KEEP | DROP | PARK | Still open (v1) |
+|---|---:|---:|---:|---:|
+| [First 50](docs/field-trial-blood-50.md) | 37 | 9 | 4 | 0 |
+| [Separately scored 50](docs/field-trial-blood-scored.md) | 27 | 2 | 19 | 2 |
+
+These are scoped investment decisions, not counts of new bugs or proof that the CLI outperforms manual judgment. Independent scoring exposed overly easy KEEP criteria. The field-use fixes support exact minute input (`log 7m`), improved interactive validation, explicit invalid outcomes, and safer persistence on filesystems without hard links. For a practical example of stronger evidence criteria, see the [bounded contribution trial](docs/contribution-trial-template.md).
+
 ## Validity-first v2 quickstart (recommended for new projects)
 
 Use Node.js 20+ from a clone (Node 20.0.0 and current LTS are the CI matrix targets on Linux, macOS and Windows). The numbers are examples; choose meaningful thresholds and a cheap, representative test for your own hypothesis. Explicit `--version 2` opts into the new contract. With a terminal, `node bin/trialfuse.js init --version 2` prompts for required fields.
@@ -37,7 +64,7 @@ node bin/trialfuse.js init --version 2 \
 
 # Illustrative local files; in an actual run retain real evidence, not invented logs.
 # calibration.txt and trial.txt must exist before these commands.
-node bin/trialfuse.js log 0.5 --note "Calibration and paired test"
+node bin/trialfuse.js log 30m --note "Calibration and paired test"
 node bin/trialfuse.js calibrate --status pass --note "Controls and representativeness checked" --evidence calibration.txt
 node bin/trialfuse.js result --baseline 70 --with-it 88 --baseline-time 10 --with-it-time 12 \
   --used yes --validity valid --validity-reason "Frozen checks met" \
@@ -62,7 +89,7 @@ All flags use the documented kebab-case names. Unknown, duplicate, misplaced or 
 A result reports **VALID** or **INVALID** with a reason, separately from the check action. Valid evidence between the two bars is inconclusive. Scores cannot KEEP or efficacy-DROP if the baseline has insufficient headroom, eligible completed exposure is below the frozen minimum, the tool was not used, calibration is absent/invalid, requested/required evidence is unavailable, or the owner explicitly records invalidity.
 
 - Freeze the negative bar with `--drop-mode both|gain|overhead|either` (default `both` preserves the original small-gain AND excessive-overhead bar). For example, a rare-event checker may need a gain-only rule; once adequate eligible exposure is established, zero benefit can meet that rule even at low overhead. Gain-only/either require non-overlapping thresholds. KEEP always requires meaningful gain and all guardrails.
-- Calibration is a manual attestation against the frozen validity requirements; pass once for each attempt. `calibrate --status fail --note ...` consumes a bounded attempt without a score. Invalid measurement can also be recorded via `result invalid --validity-reason TEXT --assigned N --completed N --note TEXT`; no fabricated scores are needed.
+- Calibration is a manual attestation against the frozen validity requirements; pass once for each attempt. If the contract requires evidence, `calibrate --status pass` without `--evidence` is refused and uses up nothing. `calibrate --status fail --note ...` consumes a bounded attempt without a score. Invalid measurement can also be recorded via `result invalid --validity-reason TEXT --assigned N --completed N --note TEXT`; no fabricated scores are needed.
 - For each scored attempt `result --validity valid|invalid --validity-reason TEXT --assigned N --completed N` records the actual denominators, including blocked attempts. If evidence is supplied it must be a readable local file; when the contract requires evidence, absence produces an invalid trial. A zero-catch test below the minimum exposure cannot justify efficacy DROP.
 - `result fail --validity valid --validity-reason TEXT --assigned N --completed N --evidence FILE --note TEXT` is a manual **hard-stop attestation** against the frozen `--drop-if`. It requires a retained file, not calibration or ordinary efficacy exposure. The CLI cannot judge whether the file actually proves the claim; the owner must verify it independently.
 - `extend --eligible yes --reason TEXT [--hours N] [--usd N] [--days N | --deadline DATE]` requires attesting the frozen follow-up condition; exactly one is possible. No extra budget is necessary if the existing allowance suffices. The first trial's reason/classification is preserved. A failed or invalid follow-up with no decisive negative evidence becomes PARK. `--follow-up none` disallows it. New caps may not be introduced during extension.
@@ -72,7 +99,7 @@ A result reports **VALID** or **INVALID** with a reason, separately from the che
 - Reopening requires a separate directory and explicit new contract: run v2 init there with `--previous ../old/trialfuse.json --reopen-reason "material new evidence"` and the complete new criteria/budget. The prior contract must have a recorded terminal decision. Its identity, verdict, reason and aggregate spend are linked without editing it. The tool cannot authenticate the human owner or establish that the reason is genuinely new.
 - The CLI remains local, deterministic, and dependency-free. There is no service, AI, automated scoring, external authorization, repo manipulation, or automatic restart. The human owns calibration quality, manual truth claims and opportunity selection. Hashes check bytes relative to the stored receipt, not scientific validity or tamper-proof history.
 
-See the [approved design](docs/validity-first-decision.md), [implementation decisions](docs/DECISIONS.md), and [first eight real-use trials](docs/field-trial-blood-2026-12-30.md) and [50-trial follow-up](docs/field-trial-blood-50.md).
+See the [approved design](docs/validity-first-decision.md), [implementation decisions](docs/DECISIONS.md), [first eight real-use trials](docs/field-trial-blood-2026-12-30.md), [50-trial follow-up](docs/field-trial-blood-50.md), and [separately scored trials](docs/field-trial-blood-scored.md).
 
 ### Avoid easy KEEP decisions
 
@@ -149,7 +176,7 @@ node bin/trialfuse.js check
 
 `check` prints the original question, a verdict, the reason, budget used, and how far the budget grew from the original. Exit codes: `0` KEEP, `1` DROP, `2` TESTING, `3` INCONCLUSIVE, `4` error.
 
-`trialfuse init` with no flags asks the same questions interactively.
+`trialfuse init` with no flags asks the same questions interactively. An answer that can't be used is asked again on the spot.
 
 ## Legacy v1 state machine
 
@@ -166,12 +193,13 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 - You log hours and money yourself.
 - You choose whether to attach an evidence file. If you do, a changed or missing file cannot prove KEEP.
 - A local SHA-256 detects later edits to the frozen contract. It is not a tamper-proof commitment: someone who can rewrite the file can also rewrite the hash.
-- Commands publish lock metadata atomically. A lock is recovered only when its pid is dead. A live pid is never stolen, even if the lock is old. An empty or unreadable lock is left alone.
+- v1 re-derives the saved verdict on every `check`, but not the saved reason text: an edited reason is printed as it stands. v2 refuses it.
+- Commands publish lock metadata atomically. Where hard links don't exist (some synced folders, FAT drives), the contract is still published in one step, by a rename under the lock. The lock itself is then an exclusive create, so a crash in the middle of that write can leave an empty `trialfuse.json.lock` to delete by hand. The lock records a process ID, so use a shared folder from one machine at a time. A lock is recovered only when its pid is dead. A live pid is never stolen, even if the lock is old. An empty or unreadable lock is left alone.
 
 ## Legacy v1 commands
 
 - `init` writes `trialfuse.json` and stores a SHA-256 of the frozen contract, including the aggregation receipt and the maximum follow-up extension.
-- `log <hours> [--usd N] [--note ...]` appends spend. Hours must convert to whole minutes and money to whole cents; extra precision such as `$1.005` is rejected.
+- `log <hours> [--usd N] [--note ...]` appends spend. Write hours as a decimal (`0.5`) or as hours and minutes (`7m`, `2h`, `1h30m`); the hour limits at `init` and `extend` take the same forms. Hours must convert to whole minutes and money to whole cents; extra precision such as `$1.005` is rejected.
 - `result` records baseline vs with-it scores, a complete time pair, optional cost pair, whether the thing was actually used, the frozen aggregation receipt, and an optional evidence file hash. `result fail` records the drop condition. A second completed trial that does not KEEP is DROP.
 - `check` computes gain and overhead from the frozen contract, then prints the verdict.
 - `extend --reason ...` is allowed only after the first INCONCLUSIVE result. It freezes that first trial's classification, so later evidence changes cannot turn it into KEEP. It may raise time or money only up to the amounts frozen at init. One extension.

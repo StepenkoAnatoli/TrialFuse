@@ -5,6 +5,7 @@ import {
   daysBetween,
   DECIMAL_PLACES,
   effectiveBudget,
+  formatMinutes,
   fromCents,
   fromMinutes,
   fromScaled,
@@ -31,7 +32,7 @@ export function budgetSummary(state, now = new Date()) {
     const pct = maxMinutes === 0 ? (spent.minutes > 0 ? 100 : 0) : Math.round((spent.minutes / maxMinutes) * 100);
     parts.push(`${pct}% of hours`);
   } else if (spent.minutes > 0) {
-    parts.push(`${formatNumber(spent.hours)} hours logged`);
+    parts.push(spent.minutes % 3 === 0 ? `${formatMinutes(spent.minutes)} hours logged` : `${formatMinutes(spent.minutes)} logged`);
   }
 
   if (budget.deadline) {
@@ -58,7 +59,7 @@ export function budgetGrowth(state) {
   const current = effectiveBudget(state);
   const parts = [];
   if (original.maxHours != null || current.maxHours != null) {
-    parts.push(growthPart('hours', original.maxHours, current.maxHours, ''));
+    parts.push(growthPart('hours', minutesFromStored(original.maxHours ?? 0, 'maxHours'), minutesFromStored(current.maxHours ?? 0, 'maxHours'), '', formatMinutes));
   }
   if (original.maxUsd != null || current.maxUsd != null) {
     parts.push(growthPart('money', original.maxUsd, current.maxUsd, '$'));
@@ -70,17 +71,16 @@ export function budgetGrowth(state) {
       parts.push(`deadline ${original.deadline ?? 'none'} → ${current.deadline ?? 'none'}`);
     }
   }
-  const suffix = state.extension ? '1 extension' : 'unchanged from original';
-  return `${parts.join(', ') || 'no budget set'} (${suffix})`;
+  return `${parts.join(', ') || 'no budget set'}${state.extension ? ' (1 extension)' : ''}`;
 }
 
-function growthPart(label, from, to, prefix) {
+function growthPart(label, from, to, prefix, format = formatNumber) {
   const a = from ?? 0;
   const b = to ?? 0;
-  if (a === b) return `${label} ${prefix}${formatNumber(a)} (unchanged)`;
+  if (a === b) return `${label} ${prefix}${format(a)} (unchanged)`;
   const delta = b - a;
   const sign = delta > 0 ? '+' : '';
-  return `${label} ${prefix}${formatNumber(a)} → ${prefix}${formatNumber(b)} (${sign}${prefix}${formatNumber(delta)})`;
+  return `${label} ${prefix}${format(a)} → ${prefix}${format(b)} (${sign}${prefix}${format(delta)})`;
 }
 
 export function gainOf(result, contract) {
@@ -155,7 +155,7 @@ export function budgetOverrun(state, now = new Date(), spend = totals(state.spen
     over.push(`deadline ${budget.deadline} passed`);
   }
   if (budget.maxHours != null && minutes > minutesFromStored(budget.maxHours, 'maxHours')) {
-    over.push(`hours budget exceeded (${formatNumber(fromMinutes(minutes))}/${formatNumber(budget.maxHours)})`);
+    over.push(`hours budget exceeded (${formatMinutes(minutes)}/${formatMinutes(minutesFromStored(budget.maxHours, 'maxHours'))})`);
   }
   if (budget.maxUsd != null && cents > centsFromStored(budget.maxUsd, 'maxUsd')) {
     over.push(`money budget exceeded ($${formatNumber(fromCents(cents))}/$${formatNumber(budget.maxUsd)})`);

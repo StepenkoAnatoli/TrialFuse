@@ -1,0 +1,32 @@
+name: Stage TrialFuse 0.2.0 on npm
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main' && github.repository == 'StepenkoAnatoli/TrialFuse'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a9cf008feeb803c46497b5d7db68aae0639ae47e
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          registry-url: https://registry.npmjs.org
+      - run: npm install --global npm@11.21.3 --ignore-scripts
+      - run: node --test
+      - run: bash .github/installed-smoke.sh
+      - run: |
+          npm pack --ignore-scripts
+          echo 'ce64d9ab25fe9e2b98231987a47872551f8c0354  trialfuse-0.2.0.tgz' | sha1sum --check
+      - name: Stage for approval on npmjs.com
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: |
+          test -n "$NODE_AUTH_TOKEN" || { echo "Missing NPM_STAGE_TOKEN"; exit 1; }
+          test "$(npm whoami)" = astepenko
+          npm stage publish ./trialfuse-0.2.0.tgz --access public --ignore-scripts
