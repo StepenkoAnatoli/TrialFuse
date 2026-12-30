@@ -1,9 +1,6 @@
 name: Stage TrialFuse 0.2.0 on npm
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [.github/workflows/stage-trialfuse.yml]
 permissions:
   contents: read
 jobs:
