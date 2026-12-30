@@ -1,4 +1,8 @@
-# killswitch
+![An hourglass wired to an open switch](assets/trialfuse.webp)
+
+# TrialFuse
+
+TrialFuse uses the `killswitch` CLI to put a time and cost limit on an experiment.
 
 Decide early whether a project is worth continuing. Freeze the experiment and budget on day one. **Validity-first v2** separates an invalid test from a failed idea, while still stopping unproven spending. Legacy v1 contracts retain their original semantics.
 
