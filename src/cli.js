@@ -777,13 +777,16 @@ async function cmdReceipt(io) {
     const { state } = await loadReady(io);
     if (state.version !== 2) throw new Error('receipt requires a v2 contract.');
     const report = await evaluate(state, { cwd: io.cwd });
-    if (isTerminal(report.verdict) && !state.decision) {
-      state.decision = { verdict: report.verdict, at: new Date().toISOString(), reason: report.reason };
-      await saveState(state, io.cwd);
-    }
+    // Exporting a receipt is observational. Only result/check/park may
+    // persist a decision; an exact-cap result may still be admissible.
+    const actionIsPreview = state.decision == null;
+    const next = actionIsPreview && isTerminal(report.verdict)
+      ? 'Stop new spending. Preview only; record any admissible completed proof before check closes the contract.'
+      : report.verdict === 'KEEP' ? state.contract.nextInvestment
+        : isTerminal(report.verdict) ? 'Stop spending.' : 'Within contract only.';
     io.stdout.write(JSON.stringify({ ...state, budget: effectiveBudget(state), spent: totals(state.spend),
-      action: report.verdict, reason: report.reason, trial: report.trial ?? null, warnings: report.warnings,
-      next: report.verdict === 'KEEP' ? state.contract.nextInvestment : isTerminal(report.verdict) ? 'Stop spending.' : 'Within contract only.' }, null, 2) + '\n');
+      action: report.verdict, actionIsPreview, reason: report.reason, trial: report.trial ?? null, warnings: report.warnings,
+      next }, null, 2) + '\n');
     return 0;
   });
 }

@@ -292,4 +292,21 @@ describe('validity-first v2 CLI', () => {
     }
   });
 
+  it('receipt is a read-only preview at an exact cap and cannot invalidate completed proof', async () => {
+    ok(cwd, INIT); ok(cwd, CAL); ok(cwd, ['log', '2', '--usd', '1']);
+    const path = join(cwd, 'killswitch.json');
+    const before = await readFile(path, 'utf8');
+    const preview = JSON.parse(ok(cwd, ['receipt']).stdout);
+    assert.equal(preview.action, 'PARK');
+    assert.equal(await readFile(path, 'utf8'), before, 'receipt must not close the contract');
+    assert.equal(preview.decision, null);
+    assert.equal(preview.actionIsPreview, true);
+    ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
+    const terminal = await readFile(path, 'utf8');
+    const receipt = JSON.parse(ok(cwd, ['receipt']).stdout);
+    assert.equal(receipt.actionIsPreview, false);
+    assert.equal(receipt.decision.verdict, 'KEEP');
+    assert.equal(await readFile(path, 'utf8'), terminal);
+  });
+
 });
