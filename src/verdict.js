@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
+  centsFromStored,
   daysBetween,
   effectiveBudget,
   fromCents,
   fromMinutes,
   hashBytes,
-  toCents,
-  toMinutes,
+  minutesFromStored,
   todayISO,
   totals,
 } from './store.js';
@@ -18,7 +18,7 @@ export function budgetSummary(state, now = new Date()) {
   const parts = [];
 
   if (budget.maxHours != null) {
-    const maxMinutes = toMinutes(budget.maxHours);
+    const maxMinutes = minutesFromStored(budget.maxHours, 'maxHours');
     const pct = maxMinutes === 0 ? (spent.minutes > 0 ? 100 : 0) : Math.round((spent.minutes / maxMinutes) * 100);
     parts.push(`${pct}% of hours`);
   } else if (spent.minutes > 0) {
@@ -34,7 +34,7 @@ export function budgetSummary(state, now = new Date()) {
   }
 
   if (budget.maxUsd != null) {
-    const maxCents = toCents(budget.maxUsd);
+    const maxCents = centsFromStored(budget.maxUsd, 'maxUsd');
     const pct = maxCents === 0 ? (spent.cents > 0 ? 100 : 0) : Math.round((spent.cents / maxCents) * 100);
     parts.push(`${pct}% of money`);
   } else if (spent.cents > 0) {
@@ -105,16 +105,16 @@ export function classifyScore(gain, overhead, contract) {
 
 export function budgetOverrun(state, now = new Date(), spend = totals(state.spend)) {
   const budget = effectiveBudget(state);
-  const minutes = spend.minutes ?? toMinutes(spend.hours ?? 0);
-  const cents = spend.cents ?? toCents(spend.usd ?? 0);
+  const minutes = spend.minutes ?? minutesFromStored(spend.hours ?? 0, 'hours');
+  const cents = spend.cents ?? centsFromStored(spend.usd ?? 0, 'usd');
   const over = [];
   if (budget.deadline && todayISO(now) > budget.deadline) {
     over.push(`deadline ${budget.deadline} passed`);
   }
-  if (budget.maxHours != null && minutes > toMinutes(budget.maxHours)) {
+  if (budget.maxHours != null && minutes > minutesFromStored(budget.maxHours, 'maxHours')) {
     over.push(`hours budget exceeded (${formatNumber(fromMinutes(minutes))}/${formatNumber(budget.maxHours)})`);
   }
-  if (budget.maxUsd != null && cents > toCents(budget.maxUsd)) {
+  if (budget.maxUsd != null && cents > centsFromStored(budget.maxUsd, 'maxUsd')) {
     over.push(`money budget exceeded ($${formatNumber(fromCents(cents))}/$${formatNumber(budget.maxUsd)})`);
   }
   return over;
@@ -165,8 +165,8 @@ async function trialVerdict(result, state, { now, cwd }) {
     const atResult = budgetOverrun(state, new Date(result.at), {
       hours: result.spendHours,
       usd: result.spendUsd,
-      minutes: toMinutes(result.spendHours),
-      cents: toCents(result.spendUsd),
+      minutes: minutesFromStored(result.spendHours, 'spendHours'),
+      cents: centsFromStored(result.spendUsd, 'spendUsd'),
     });
     if (atResult.length > 0) {
       return {
@@ -202,13 +202,13 @@ async function trialVerdict(result, state, { now, cwd }) {
   return { verdict: 'INCONCLUSIVE', reason: why, gain, overhead, evidence };
 }
 
-export async function evaluate(state, { now = new Date(), cwd = process.cwd() } = {}) {
+export async function evaluate(state, { now = new Date(), cwd = process.cwd(), ignoreDecision = false } = {}) {
   const contract = state.contract;
   const warnings = [];
   const budget = budgetSummary(state, now);
   const growth = budgetGrowth(state);
 
-  if (state.decision?.verdict === 'KEEP' || state.decision?.verdict === 'DROP') {
+  if (!ignoreDecision && (state.decision?.verdict === 'KEEP' || state.decision?.verdict === 'DROP')) {
     return finish(state.decision.verdict, state.decision.verdict === 'KEEP' ? 0 : 1, state.decision.reason, {
       budget, growth, warnings, contract,
     });
@@ -240,7 +240,9 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd() } 
     });
   }
 
-  const current = await trialVerdict(latest, state, { now, cwd });
+  const current = latest.frozenVerdict
+    ? { verdict: latest.frozenVerdict, reason: latest.frozenReason }
+    : await trialVerdict(latest, state, { now, cwd });
 
   if (trials >= 2) {
     if (current.verdict === 'KEEP') {
@@ -272,6 +274,14 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd() } 
   return finish('INCONCLUSIVE', 3, `${current.reason}${follow}`, {
     budget, growth, warnings, contract,
   });
+}
+
+export async function assertDecisionConsistent(state, cwd = process.cwd()) {
+  if (!state.decision) return;
+  const derived = await evaluate(state, { cwd, ignoreDecision: true });
+  if (derived.verdict !== state.decision.verdict) {
+    throw new Error(`${'killswitch.json'} cached decision is not re-derivable from the records.`);
+  }
 }
 
 function terminal(verdict, reason, extra) {

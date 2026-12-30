@@ -12,14 +12,18 @@ import {
   hashFile,
   loadState,
   parseDate,
+  fromCents,
+  fromMinutes,
+  parseHourMinutes,
   parseNonNegativeNumber,
   parseNumber,
+  parseUsdCents,
   saveState,
   todayISO,
   totals,
   withLock,
 } from './store.js';
-import { evaluate, formatCheck } from './verdict.js';
+import { assertDecisionConsistent, evaluate, formatCheck } from './verdict.js';
 
 export const EXIT_ERROR = 4;
 
@@ -279,15 +283,17 @@ function normalizeContract(answers) {
     if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
   }
 
-  const maxHours = hasText(answers.maxHours) ? parseNonNegativeNumber(answers.maxHours, 'Max hours') : null;
+  const maxHoursMinutes = hasText(answers.maxHours) ? parseHourMinutes(answers.maxHours, 'Max hours') : null;
+  const maxHours = maxHoursMinutes == null ? null : fromMinutes(maxHoursMinutes);
   if (maxHours === 0) throw new Error('Max hours must be greater than 0.');
   if (!deadline && maxHours == null) throw new Error('Set a deadline and/or max hours.');
 
-  const maxUsd = parseNonNegativeNumber(answers.maxUsd, 'Max USD');
-  if (maxUsd == null) throw new Error('Max money budget is required.');
+  const maxUsdCents = parseUsdCents(answers.maxUsd, 'Max USD');
+  if (maxUsdCents == null) throw new Error('Max money budget is required.');
+  const maxUsd = fromCents(maxUsdCents);
 
-  const maxExtendHours = parseNonNegativeNumber(answers.maxExtendHours, 'Max extend hours');
-  const maxExtendUsd = parseNonNegativeNumber(answers.maxExtendUsd, 'Max extend USD');
+  const maxExtendHours = fromMinutes(parseHourMinutes(answers.maxExtendHours, 'Max extend hours'));
+  const maxExtendUsd = fromCents(parseUsdCents(answers.maxExtendUsd, 'Max extend USD'));
   const maxExtendDays = parseNonNegativeNumber(answers.maxExtendDays, 'Max extend days');
   if (maxExtendHours == null || maxExtendUsd == null || maxExtendDays == null) {
     throw new Error('Freeze the maximum extension hours, USD, and days at init.');
@@ -324,14 +330,16 @@ function requiredText(value, label) {
 
 async function cmdLog(rest, flags, io) {
   if (rest.length < 1) throw new Error('Usage: killswitch log <hours> [--usd N] [--note TEXT]');
-  const hours = parseNonNegativeNumber(rest[0], 'Hours');
-  if (hours == null || hours <= 0) throw new Error('Hours must be greater than 0.');
-  const usd = flags.usd === undefined ? 0 : parseNonNegativeNumber(flags.usd, 'USD');
+  const minutes = parseHourMinutes(rest[0], 'Hours');
+  if (minutes == null || minutes <= 0) throw new Error('Hours must be greater than 0.');
+  const hours = fromMinutes(minutes);
+  const cents = flags.usd === undefined ? 0 : parseUsdCents(flags.usd, 'USD');
   if (flags.usd === true) throw new Error('USD needs a numeric value.');
+  const usd = fromCents(cents ?? 0);
   const note = flags.note && flags.note !== true ? String(flags.note) : '';
 
   return withLock(io.cwd, async () => {
-    const { state } = await loadState(io.cwd);
+    const { state } = await loadReady(io);
     await refuseIfTerminal(state, io);
     state.spend.push({
       at: new Date().toISOString(),
@@ -353,7 +361,7 @@ async function cmdResult(rest, flags, io) {
   if (!hasText(flags.note)) throw new Error('result requires --note explaining the outcome.');
 
   return withLock(io.cwd, async () => {
-    const { state } = await loadState(io.cwd);
+    const { state } = await loadReady(io);
     await refuseIfTerminal(state, io);
     await refuseIfFollowUpBlocked(state, io);
 
@@ -364,6 +372,7 @@ async function cmdResult(rest, flags, io) {
       note: String(flags.note).trim(),
       spendHours: spent.hours,
       spendUsd: spent.usd,
+      aggregationReceipt: state.contract.aggregationReceipt,
     };
 
     if (outcome === 'fail') {
@@ -392,8 +401,8 @@ async function cmdResult(rest, flags, io) {
       throw new Error('Baseline time must be greater than 0 so the overhead ratio is defined.');
     }
 
-    const baselineUsd = flags.baselineUsd === undefined ? null : parseNonNegativeNumber(flags.baselineUsd, 'Baseline USD');
-    const withItUsd = flags.withItUsd === undefined ? null : parseNonNegativeNumber(flags.withItUsd, 'With-it USD');
+    const baselineUsd = flags.baselineUsd === undefined ? null : fromCents(parseUsdCents(flags.baselineUsd, 'Baseline USD'));
+    const withItUsd = flags.withItUsd === undefined ? null : fromCents(parseUsdCents(flags.withItUsd, 'With-it USD'));
     if ((baselineUsd == null) !== (withItUsd == null)) {
       throw new Error('Cost measurements must be a complete --baseline-usd and --with-it-usd pair.');
     }
@@ -442,7 +451,7 @@ function parseUsed(value) {
 
 async function cmdCheck(io) {
   return withLock(io.cwd, async () => {
-    const { state } = await loadState(io.cwd);
+    const { state } = await loadReady(io);
     const report = await evaluate(state, { cwd: io.cwd });
     if ((report.verdict === 'KEEP' || report.verdict === 'DROP') && !state.decision) {
       state.decision = {
@@ -463,7 +472,7 @@ async function cmdExtend(flags, io) {
   }
 
   return withLock(io.cwd, async () => {
-    const { state } = await loadState(io.cwd);
+    const { state } = await loadReady(io);
     await refuseIfTerminal(state, io);
     if (state.extension) {
       throw new Error('Budget extensions are limited to 1. Further creep is refused.');
@@ -490,11 +499,11 @@ async function cmdExtend(flags, io) {
     }
 
     if (hasText(flags.hours)) {
-      extra.hours = parseNonNegativeNumber(flags.hours, 'Hours');
+      extra.hours = fromMinutes(parseHourMinutes(flags.hours, 'Hours'));
       if (!extra.hours) throw new Error('Hours must be greater than 0.');
     }
     if (hasText(flags.usd)) {
-      extra.usd = parseNonNegativeNumber(flags.usd, 'USD');
+      extra.usd = fromCents(parseUsdCents(flags.usd, 'USD'));
     }
 
     if (!extra.hours && !extra.usd && extra.deadline === contract.deadline) {
@@ -516,6 +525,9 @@ async function cmdExtend(flags, io) {
       }
     }
 
+    const first = state.results[0];
+    first.frozenVerdict = 'INCONCLUSIVE';
+    first.frozenReason = report.reason;
     state.extension = {
       at: new Date().toISOString(),
       reason: String(flags.reason).trim(),
@@ -536,6 +548,12 @@ function daysBetweenSafe(from, to) {
   const [fy, fm, fd] = from.split('-').map(Number);
   const [ty, tm, td] = to.split('-').map(Number);
   return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86_400_000);
+}
+
+async function loadReady(io) {
+  const loaded = await loadState(io.cwd);
+  await assertDecisionConsistent(loaded.state, io.cwd);
+  return loaded;
 }
 
 async function refuseIfTerminal(state, io) {

@@ -88,15 +88,15 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 - You log hours and money yourself.
 - You choose whether to attach an evidence file. If you do, a changed or missing file cannot prove KEEP.
 - A local SHA-256 detects later edits to the frozen contract. It is not a tamper-proof commitment: someone who can rewrite the file can also rewrite the hash.
-- Commands take a lock file that records pid and timestamp. If the writer dies, the next command recovers the lock when that pid is gone or the lock is older than 30 seconds, and prints a recovery message.
+- Commands publish lock metadata atomically. A lock is recovered only when its pid is dead. A live pid is never stolen, even if the lock is old. An empty or unreadable lock is left alone.
 
 ## Commands
 
 - `init` writes `killswitch.json` and stores a SHA-256 of the frozen contract, including the aggregation receipt and the maximum follow-up extension.
-- `log <hours> [--usd N] [--note ...]` appends spend. Hours are compared in whole minutes and money in cents.
+- `log <hours> [--usd N] [--note ...]` appends spend. Hours must convert to whole minutes and money to whole cents; extra precision such as `$1.005` is rejected.
 - `result` records baseline vs with-it scores, a complete time pair, optional cost pair, whether the thing was actually used, the frozen aggregation receipt, and an optional evidence file hash. `result fail` records the drop condition. A second completed trial that does not KEEP is DROP.
 - `check` computes gain and overhead from the frozen contract, then prints the verdict.
-- `extend --reason ...` is allowed only after the first INCONCLUSIVE result. It may raise time or money only up to the amounts frozen at init. One extension.
+- `extend --reason ...` is allowed only after the first INCONCLUSIVE result. It freezes that first trial's classification, so later evidence changes cannot turn it into KEEP. It may raise time or money only up to the amounts frozen at init. One extension.
 
 KEEP needs gain at least the minimum **and** overhead at most the max. Scores must sit inside the metric range. `--direction lower` means a smaller number is better.
 

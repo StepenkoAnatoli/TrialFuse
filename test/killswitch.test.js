@@ -491,7 +491,7 @@ describe('killswitch', () => {
     const exact = run(cwd, ['check']);
     assert.equal(exact.status, 2, exact.stdout + exact.stderr);
 
-    assert.equal(run(cwd, ['log', '0.02']).status, 0);
+    assert.equal(run(cwd, ['log', '0.5']).status, 0);
     const over = run(cwd, ['check']);
     assert.equal(over.status, 1);
     assert.match(over.stdout, /^DROP$/m);
@@ -547,7 +547,7 @@ describe('killswitch', () => {
 
   it('recovers a stale lock whose pid is dead', async () => {
     assert.equal(run(cwd, INIT).status, 0);
-    await writeFile(join(cwd, 'killswitch.json.lock'), JSON.stringify({ pid: 999999, at: Date.now() - 1000 }));
+    await writeFile(join(cwd, 'killswitch.json.lock'), JSON.stringify({ pid: 999999, at: Date.now() - 1000, token: 'dead' }));
     const result = run(cwd, ['check']);
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.match(result.stderr, /Recovered stale killswitch.json.lock/);
@@ -577,5 +577,125 @@ describe('killswitch', () => {
     assert.equal(after, before);
     const result = run(cwd, ['check']);
     assert.equal(result.status, 2, result.stdout + result.stderr);
+  });
+
+  it('does not reclassify a frozen first trial upward after evidence is restored', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    await writeFile(join(cwd, 'evidence.txt'), 'proof\n');
+    assert.equal(run(cwd, [...WIN, '--evidence', 'evidence.txt']).status, 0);
+    await rm(join(cwd, 'evidence.txt'));
+    assert.equal(run(cwd, ['check']).status, 3);
+    assert.equal(run(cwd, ['extend', '--reason', 'one follow-up', '--hours', '1']).status, 0);
+    await writeFile(join(cwd, 'evidence.txt'), 'proof\n');
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 3, result.stdout + result.stderr);
+    assert.match(result.stdout, /^INCONCLUSIVE$/m);
+    assert.doesNotMatch(result.stdout, /^KEEP$/m);
+  });
+
+  it('rejects three saved results, a cached KEEP with no trials, bad timestamps, and altered receipts', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    assert.equal(run(cwd, WIN).status, 0);
+    assert.equal(run(cwd, ['check']).status, 0);
+
+    let state = await readState(cwd);
+    state.results.push(state.results[0], state.results[0]);
+    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    let result = run(cwd, ['check']);
+    assert.equal(result.status, 4);
+    assert.doesNotMatch(result.stdout, /^KEEP$/m);
+
+    state = await readState(cwd);
+    // rewrite a clean keep file then mutate each case from a fresh init below
+    await rm(join(cwd, 'killswitch.json'));
+    assert.equal(run(cwd, INIT).status, 0);
+    state = await readState(cwd);
+    state.decision = { verdict: 'KEEP', at: new Date().toISOString(), reason: 'cached' };
+    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    result = run(cwd, ['check']);
+    assert.equal(result.status, 4);
+    assert.match(result.stderr, /not re-derivable|monotonic|invalid/);
+    assert.doesNotMatch(result.stdout, /^KEEP$/m);
+
+    await rm(join(cwd, 'killswitch.json'));
+    assert.equal(run(cwd, INIT).status, 0);
+    assert.equal(run(cwd, WIN).status, 0);
+    state = await readState(cwd);
+    state.results[0].at = 'yesterday';
+    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    result = run(cwd, ['check']);
+    assert.equal(result.status, 4);
+    assert.match(result.stderr, /invalid results\[0\]\.at/);
+
+    await rm(join(cwd, 'killswitch.json'));
+    assert.equal(run(cwd, INIT).status, 0);
+    assert.equal(run(cwd, WIN).status, 0);
+    state = await readState(cwd);
+    state.results[0].aggregationReceipt = 'changed';
+    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    result = run(cwd, ['check']);
+    assert.equal(result.status, 4);
+    assert.match(result.stderr, /aggregation receipt/);
+    assert.doesNotMatch(result.stdout, /^KEEP$/m);
+  });
+
+  it('rejects an edited extension deadline past the frozen maximum', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    assert.equal(run(cwd, MID).status, 0);
+    assert.equal(run(cwd, ['extend', '--reason', 'one day', '--days', '1']).status, 0);
+    const state = await readState(cwd);
+    state.extension.deadline = '2099-01-01';
+    await writeFile(join(cwd, 'killswitch.json'), `${JSON.stringify(state, null, 2)}\n`);
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 4);
+    assert.match(result.stderr, /extension deadline exceeds/);
+  });
+
+  it('rejects $1.005 against a $1.00 cap instead of rounding it', () => {
+    const init = INIT.map((value, index, all) => (all[index - 1] === '--max-usd' ? '1.00' : value));
+    assert.equal(run(cwd, init).status, 0);
+    const logged = run(cwd, ['log', '1', '--usd', '1.005']);
+    assert.equal(logged.status, 4);
+    assert.match(logged.stderr, /whole cents/);
+    const result = run(cwd, ['check']);
+    assert.equal(result.status, 2);
+    assert.match(result.stdout, /^TESTING$/m);
+  });
+
+  it('does not leave truncated JSON when the init CLI is killed', async () => {
+    for (let i = 0; i < 8; i += 1) {
+      const child = spawn(process.execPath, [BIN, ...INIT], { cwd });
+      await new Promise((resolve) => setTimeout(resolve, 5 + i));
+      child.kill('SIGKILL');
+      await new Promise((resolve) => child.on('close', resolve));
+      try {
+        const raw = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+        JSON.parse(raw);
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+      }
+      await rm(join(cwd, 'killswitch.json'), { force: true });
+      await rm(join(cwd, 'killswitch.json.lock'), { force: true });
+    }
+    assert.equal(run(cwd, INIT).status, 0);
+    JSON.parse(await readFile(join(cwd, 'killswitch.json'), 'utf8'));
+  });
+
+  it('does not steal an empty lock or a live lock older than 30 seconds', async () => {
+    assert.equal(run(cwd, INIT).status, 0);
+    await writeFile(join(cwd, 'killswitch.json.lock'), '');
+    const empty = run(cwd, ['check']);
+    assert.equal(empty.status, 4);
+    assert.match(empty.stderr, /Could not lock/);
+    await rm(join(cwd, 'killswitch.json.lock'));
+
+    await writeFile(
+      join(cwd, 'killswitch.json.lock'),
+      JSON.stringify({ pid: process.pid, at: Date.now() - 60_000, token: 'live' }),
+    );
+    const live = run(cwd, ['check']);
+    assert.equal(live.status, 4);
+    assert.match(live.stderr, /Could not lock/);
+    assert.doesNotMatch(live.stderr, /Recovered stale/);
   });
 });
