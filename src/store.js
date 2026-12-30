@@ -28,6 +28,12 @@ export const CONTRACT_KEYS = [
   'dropIf',
 ];
 
+export const V2_KEYS = [
+  'schemaVersion', 'scope', 'baselineMethod', 'validityChecks', 'opportunity',
+  'minExposure', 'requireEvidence', 'followUp', 'reopenWhen', 'nextInvestment',
+  'maxTrialTime', 'maxTrialUsd', 'dropMode', 'parent',
+];
+
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export const DECIMAL_PLACES = 6;
 const DECIMAL_SCALE = 10 ** DECIMAL_PLACES;
@@ -42,7 +48,7 @@ export function lockPath(cwd = process.cwd()) {
 
 export function contractOf(contract) {
   const frozen = {};
-  for (const key of CONTRACT_KEYS) {
+  for (const key of contract.schemaVersion === 2 ? [...CONTRACT_KEYS, ...V2_KEYS] : CONTRACT_KEYS) {
     frozen[key] = contract[key] ?? null;
   }
   return frozen;
@@ -69,7 +75,9 @@ function parseDecimalUnits(text, scale, label, unitName) {
     throw new Error(`${label} supports only whole ${unitName}; '${text}' is too precise.`);
   }
   const padded = frac.padEnd(scale, '0');
-  return Number(whole) * (10 ** scale) + Number(padded || '0');
+  const units = Number(whole) * (10 ** scale) + Number(padded || '0');
+  if (!Number.isSafeInteger(units)) throw new Error(`${label} is outside the exact range.`);
+  return units;
 }
 
 export function parseScaled(value, label) {
@@ -86,6 +94,7 @@ export function parseScaled(value, label) {
     throw new Error(`${label} supports at most ${DECIMAL_PLACES} decimal places.`);
   }
   const units = Number(whole) * DECIMAL_SCALE + Number(frac.padEnd(DECIMAL_PLACES, '0') || '0');
+  if (!Number.isSafeInteger(units)) throw new Error(`${label} is outside the exact decimal range.`);
   return negative ? -units : units;
 }
 
@@ -316,7 +325,7 @@ export function validateState(state) {
   if (!state || typeof state !== 'object') {
     throw new Error(`${FILE_NAME} is not a valid killswitch state.`);
   }
-  if (state.version !== 1) throw new Error(`${FILE_NAME} has an unsupported version.`);
+  if (state.version !== 1 && state.version !== 2) throw new Error(`${FILE_NAME} has an unsupported version.`);
   assertIso(state.createdAt, 'createdAt');
   if (!state.contract || typeof state.contract !== 'object') {
     throw new Error(`${FILE_NAME} is missing the frozen contract.`);
@@ -326,6 +335,9 @@ export function validateState(state) {
   }
 
   const c = state.contract;
+  const v2 = state.version === 2;
+  if (v2 !== (c.schemaVersion === 2)) throw new Error(`${FILE_NAME} schema version mismatch.`);
+  if (v2) validateV2Contract(c);
   for (const key of CONTRACT_KEYS) {
     if (!(key in c)) throw new Error(`${FILE_NAME} contract is missing ${key}.`);
   }
@@ -383,12 +395,13 @@ export function validateState(state) {
     assertText(entry.note, `results[${i}].note`);
     minutesFromStored(entry.spendHours, `results[${i}].spendHours`);
     centsFromStored(entry.spendUsd, `results[${i}].spendUsd`);
-    if (entry.outcome !== 'fail' && entry.outcome !== 'scored') {
+    if (entry.outcome !== 'fail' && entry.outcome !== 'scored' && !(v2 && entry.outcome === 'invalid')) {
       throw new Error(`${FILE_NAME} results[${i}].outcome is invalid.`);
     }
     if (entry.aggregationReceipt !== c.aggregationReceipt) {
       throw new Error(`${FILE_NAME} results[${i}] aggregation receipt does not match the frozen contract.`);
     }
+    if (v2) validateV2Trial(entry, i, state);
     if (entry.outcome === 'scored') {
       scaledFromStored(entry.baseline, `results[${i}].baseline`);
       scaledFromStored(entry.withIt, `results[${i}].withIt`);
@@ -397,7 +410,7 @@ export function validateState(state) {
       if (scaledFromStored(entry.withItTime, `results[${i}].withItTime`) < 0) {
         throw new Error(`${FILE_NAME} results[${i}].withItTime is invalid.`);
       }
-      if (entry.baselineTime <= 0) throw new Error(`${FILE_NAME} results[${i}] has an undefined time ratio.`);
+      if (entry.baselineTime < 0 || (entry.baselineTime === 0 && !(v2 && c.maxTrialTime != null))) throw new Error(`${FILE_NAME} results[${i}] has an undefined time ratio.`);
       if (entry.baseline < c.minScore || entry.baseline > c.maxScore || entry.withIt < c.minScore || entry.withIt > c.maxScore) {
         throw new Error(`${FILE_NAME} results[${i}] score is out of range.`);
       }
@@ -406,6 +419,7 @@ export function validateState(state) {
       }
       const hasBaseUsd = entry.baselineUsd != null;
       const hasWithUsd = entry.withItUsd != null;
+      if (v2 && (c.requireCost || c.maxTrialUsd != null) && !hasBaseUsd) throw new Error(`${FILE_NAME} required cost pair missing.`);
       if (hasBaseUsd !== hasWithUsd) throw new Error(`${FILE_NAME} results[${i}] has an incomplete cost pair.`);
       if (hasBaseUsd) {
         centsFromStored(entry.baselineUsd, `results[${i}].baselineUsd`);
@@ -422,6 +436,7 @@ export function validateState(state) {
       }
     }
     if (entry.frozenVerdict != null) {
+      if (v2 && (i !== 0 || entry.frozenVerdict !== 'INCONCLUSIVE')) throw new Error(`${FILE_NAME} invalid frozen v2 trial.`);
       if (entry.frozenVerdict !== 'INCONCLUSIVE' && entry.frozenVerdict !== 'KEEP' && entry.frozenVerdict !== 'DROP') {
         throw new Error(`${FILE_NAME} results[${i}].frozenVerdict is invalid.`);
       }
@@ -445,6 +460,18 @@ export function validateState(state) {
     if (ext.hours > c.maxExtendHours || ext.usd > c.maxExtendUsd || ext.days > c.maxExtendDays) {
       throw new Error(`${FILE_NAME} extension exceeds the frozen limits.`);
     }
+    if (v2) {
+      if (!state.results[0] || ext.eligibility !== c.followUp || c.followUp === 'none' ||
+          Date.parse(ext.at) < Date.parse(state.results[0].at) ||
+          (state.results[1] && Date.parse(ext.at) > Date.parse(state.results[1].at))) {
+        throw new Error(`${FILE_NAME} invalid v2 follow-up.`);
+      }
+      if ((!c.deadline && ext.deadline != null) || (c.deadline && !ext.deadline) ||
+          (c.maxHours == null && ext.hours !== 0) ||
+          (c.deadline && ext.days !== daysBetween(c.deadline, ext.deadline))) {
+        throw new Error(`${FILE_NAME} v2 extension changes an absent limit or has inconsistent days.`);
+      }
+    }
     if (c.deadline && ext.deadline) {
       const added = daysBetween(c.deadline, ext.deadline);
       if (added < 0 || added > c.maxExtendDays) {
@@ -458,7 +485,7 @@ export function validateState(state) {
       throw new Error(`${FILE_NAME} extension is missing a frozen first-trial classification.`);
     }
     timeline.push(ext.at);
-  } else if (state.results[0]?.frozenVerdict) {
+  } else if (state.results[0]?.frozenVerdict || (v2 && state.results.length > 1 && !(state.results[1].outcome === 'fail' && state.results[1].observedVerdict === 'DROP'))) {
     throw new Error(`${FILE_NAME} has a frozen trial classification without an extension.`);
   }
 
@@ -467,7 +494,7 @@ export function validateState(state) {
     if (!decision || typeof decision !== 'object') {
       throw new Error(`${FILE_NAME} has an invalid decision record.`);
     }
-    if (decision.verdict !== 'KEEP' && decision.verdict !== 'DROP') {
+    if (decision.verdict !== 'KEEP' && decision.verdict !== 'DROP' && !(v2 && decision.verdict === 'PARK')) {
       throw new Error(`${FILE_NAME} decision.verdict is invalid.`);
     }
     assertIso(decision.at, 'decision.at');
@@ -475,6 +502,7 @@ export function validateState(state) {
     timeline.push(decision.at);
   }
 
+  if (v2) validateV2History(state);
   const ordered = [...timeline].sort((a, b) => Date.parse(a) - Date.parse(b));
   if (ordered[0] !== state.createdAt && Date.parse(ordered[0]) < Date.parse(state.createdAt)) {
     throw new Error(`${FILE_NAME} timestamps are not monotonic.`);
@@ -493,6 +521,7 @@ async function writeSynced(path, body, flag = 'w') {
 }
 
 export async function saveState(state, cwd = process.cwd()) {
+  if (state.version === 2) validateState(state);
   const path = filePath(cwd);
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   const body = `${JSON.stringify(state, null, 2)}\n`;
@@ -502,6 +531,7 @@ export async function saveState(state, cwd = process.cwd()) {
 }
 
 export async function createState(state, cwd = process.cwd()) {
+  if (state.version === 2) validateState(state);
   const path = filePath(cwd);
   const body = `${JSON.stringify(state, null, 2)}\n`;
   await publishExclusive(path, body);
@@ -595,4 +625,120 @@ export function totals(spend) {
     },
     { hours: 0, usd: 0, minutes: 0, cents: 0 },
   );
+}
+
+// Version 2 adds explicit trial validity, calibrated exposure and linked contracts.
+// These fields are checked independently of the owner's manual scientific judgment.
+function validateV2Contract(c) {
+  for (const key of V2_KEYS) if (!(key in c)) throw new Error(`${FILE_NAME} contract is missing ${key}.`);
+  for (const key of ['scope', 'baselineMethod', 'validityChecks', 'opportunity', 'followUp', 'reopenWhen', 'nextInvestment']) {
+    assertText(c[key], `contract.${key}`);
+  }
+  if (!Number.isSafeInteger(c.minExposure) || c.minExposure < 1 || typeof c.requireEvidence !== 'boolean') {
+    throw new Error(`${FILE_NAME} invalid exposure or evidence requirement.`);
+  }
+  const min = scaledFromStored(c.minScore, 'min score');
+  const max = scaledFromStored(c.maxScore, 'max score');
+  const gain = scaledFromStored(c.minGain, 'min gain');
+  const tooSmall = scaledFromStored(c.tooSmallGain, 'too-small gain');
+  if (!['both', 'gain', 'overhead', 'either'].includes(c.dropMode)) throw new Error(`${FILE_NAME} invalid contract.dropMode.`);
+  if (!Number.isSafeInteger(max - min) || gain <= 0 || tooSmall > gain || gain > max - min ||
+      (['gain', 'either'].includes(c.dropMode) && tooSmall >= gain)) {
+    throw new Error(`${FILE_NAME} impossible v2 gain threshold.`);
+  }
+  if (c.maxTrialTime != null && scaledFromStored(c.maxTrialTime, 'contract.maxTrialTime') < 0) throw new Error(`${FILE_NAME} invalid absolute time limit.`);
+  if (c.maxTrialUsd != null) centsFromStored(c.maxTrialUsd, 'contract.maxTrialUsd');
+  if (c.parent != null) {
+    const p = c.parent;
+    if (!p || typeof p !== 'object' || !/^[a-f0-9]{64}$/.test(p.contractHash) ||
+        !['KEEP', 'DROP', 'PARK'].includes(p.verdict)) throw new Error(`${FILE_NAME} invalid linked contract.`);
+    assertIso(p.at, 'parent.at');
+    assertText(p.project, 'parent.project');
+    assertText(p.reason, 'parent.reason');
+    assertText(p.reopenReason, 'parent.reopenReason');
+    minutesFromStored(p.hours, 'parent.hours');
+    centsFromStored(p.usd, 'parent.usd');
+  }
+}
+
+function assertV2Evidence(e, label) {
+  if (e == null) return;
+  if (!e || typeof e !== 'object' || !/^[a-f0-9]{64}$/.test(e.sha256)) throw new Error(`${FILE_NAME} invalid ${label}.`);
+  assertText(e.path, `${label}.path`);
+}
+
+function validateV2Trial(entry, i, state) {
+  if (!['valid', 'invalid'].includes(entry.validityClaim)) throw new Error(`${FILE_NAME} invalid trial validity claim.`);
+  assertText(entry.validityReason, 'validityReason');
+  if (!['VALID', 'INVALID'].includes(entry.observedValidity) || !['KEEP', 'DROP', 'INCONCLUSIVE'].includes(entry.observedVerdict)) {
+    throw new Error(`${FILE_NAME} missing trial classification receipt.`);
+  }
+  assertText(entry.observedReason, 'observedReason');
+  if (!Number.isSafeInteger(entry.assigned) || !Number.isSafeInteger(entry.completed) ||
+      entry.completed < 0 || entry.assigned < entry.completed ||
+      !Number.isSafeInteger(entry.spendCount) || entry.spendCount < 0 || entry.spendCount > state.spend.length) {
+    throw new Error(`${FILE_NAME} invalid exposure or spend count.`);
+  }
+  if (typeof entry.calibrationVerified !== 'boolean' || typeof entry.evidenceVerified !== 'boolean' ||
+      (entry.evidenceVerified && !entry.evidence) || typeof entry.salvage !== 'string') {
+    throw new Error(`${FILE_NAME} invalid trial verification receipt.`);
+  }
+  assertV2Evidence(entry.evidence, 'trial evidence');
+  if (entry.outcome === 'invalid' && entry.validityClaim !== 'invalid') throw new Error(`${FILE_NAME} invalid trial classification.`);
+  if (entry.outcome === 'fail' && entry.calibrationVerified) throw new Error(`${FILE_NAME} hard-stop receipt cannot claim calibration.`);
+  if (entry.calibrationVerified && !state.calibrations?.some(c => c.attempt === i && Date.parse(c.at) <= Date.parse(entry.at))) {
+    throw new Error(`${FILE_NAME} missing trial calibration.`);
+  }
+  const spent = totals(state.spend.slice(0, entry.spendCount));
+  if (spent.minutes !== minutesFromStored(entry.spendHours, 'trial hours') || spent.cents !== centsFromStored(entry.spendUsd, 'trial USD')) {
+    throw new Error(`${FILE_NAME} trial spend receipt does not match log.`);
+  }
+  if (state.spend.slice(0, entry.spendCount).some(s => Date.parse(s.at) > Date.parse(entry.at)) ||
+      state.spend.slice(entry.spendCount).some(s => Date.parse(s.at) < Date.parse(entry.at))) {
+    throw new Error(`${FILE_NAME} trial spend receipt has inconsistent time.`);
+  }
+}
+
+function validateV2History(state) {
+  if (!Array.isArray(state.calibrations) || state.calibrations.length > 2 || !Array.isArray(state.audits)) {
+    throw new Error(`${FILE_NAME} missing v2 history.`);
+  }
+  const attempts = new Set();
+  for (const c of state.calibrations) {
+    if (!c || !Number.isInteger(c.attempt) || c.attempt < 0 || c.attempt > 1 ||
+        c.attempt > state.results.length || attempts.has(c.attempt) || (c.attempt === 1 && !state.extension)) {
+      throw new Error(`${FILE_NAME} invalid calibration.`);
+    }
+    attempts.add(c.attempt);
+    assertIso(c.at, 'calibration.at');
+    assertText(c.note, 'calibration.note');
+    assertV2Evidence(c.evidence, 'calibration evidence');
+    if (state.contract.requireEvidence && !c.evidence) throw new Error(`${FILE_NAME} required calibration evidence missing.`);
+    if (Date.parse(c.at) < Date.parse(state.createdAt) ||
+        (state.results[c.attempt] && Date.parse(c.at) > Date.parse(state.results[c.attempt].at)) ||
+        (c.attempt === 1 && Date.parse(c.at) < Date.parse(state.extension.at))) {
+      throw new Error(`${FILE_NAME} calibration has inconsistent time.`);
+    }
+  }
+  assertMonotonic([state.createdAt, ...state.spend.map(s => s.at)]);
+  assertMonotonic([state.createdAt, ...state.results.map(r => r.at)]);
+  if (state.decision) {
+    const terminalTime = Date.parse(state.decision.at);
+    if ([...state.spend, ...state.results, ...state.calibrations, ...(state.extension ? [state.extension] : [])]
+        .some(e => Date.parse(e.at) > terminalTime)) throw new Error(`${FILE_NAME} history after terminal decision.`);
+  }
+  if (!Object.hasOwn(state, 'park')) throw new Error(`${FILE_NAME} missing manual park field.`);
+  if (state.park != null) {
+    if (!state.decision || state.decision.verdict !== 'PARK' || state.park.at !== state.decision.at) throw new Error(`${FILE_NAME} invalid manual park receipt.`);
+    assertIso(state.park.at, 'park.at');
+    assertText(state.park.reason, 'park.reason');
+  }
+  if (state.audits.length && !state.decision) throw new Error(`${FILE_NAME} audit without terminal decision.`);
+  for (const a of state.audits) {
+    assertIso(a.at, 'audit.at');
+    assertText(a.note, 'audit.note');
+    assertV2Evidence(a.evidence, 'audit evidence');
+    if (Date.parse(a.at) < Date.parse(state.decision.at)) throw new Error(`${FILE_NAME} audit before decision.`);
+  }
+  if (state.decision) assertMonotonic([state.decision.at, ...state.audits.map(a => a.at)]);
 }

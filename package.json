@@ -1,7 +1,7 @@
 {
   "name": "killswitch",
-  "version": "0.1.0",
-  "description": "Pre-register keep/drop criteria so a project does not drag on for weeks before being dropped.",
+  "version": "0.2.0",
+  "description": "Freeze experiment criteria and decide KEEP, DROP or PARK before spending more.",
   "type": "module",
   "bin": {
     "killswitch": "./bin/killswitch.js"
@@ -9,6 +9,7 @@
   "files": [
     "bin",
     "src",
+    "docs",
     "README.md",
     "LICENSE"
   ],
