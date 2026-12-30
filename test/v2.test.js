@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate, budgetOverrun } from '../src/verdict.js';
 
-const BIN = join(import.meta.dirname, '..', 'bin', 'killswitch.js');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'killswitch.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Does this improve useful work?',
   '--proof', '15 points at 1.5x', '--test', 'Matched trials', '--metric', 'points',
   '--direction', 'higher', '--min-gain', '15', '--too-small', '5', '--max-overhead', '1.5',
@@ -256,7 +257,7 @@ describe('validity-first v2 CLI', () => {
   });
 
   it('frozen gain-only negative bar can DROP zero value at reasonable overhead only with adequate exposure', async () => {
-    const init = [...INIT, '--drop-mode', 'gain', '--follow-up', 'none'];
+    const init = set(set(INIT, '--drop-mode', 'gain'), '--follow-up', 'none');
     ok(cwd, init); ok(cwd, CAL);
     ok(cwd, set(WIN, '--with-it', '70'));
     verdict(cwd, 'DROP', 1);
@@ -292,10 +293,25 @@ describe('validity-first v2 CLI', () => {
     }
   });
 
+  it('refuses a misspelled frozen absolute cap instead of accepting a winning result without it', async () => {
+    const typo = run(cwd, [...INIT, '--max-trial-tme', '11']);
+    assert.equal(typo.status, 4, typo.stdout + typo.stderr);
+    assert.match(typo.stderr, /Unknown flag.*--max-trial-tme/);
+    await assert.rejects(readFile(join(cwd, 'killswitch.json')), { code: 'ENOENT' });
+    ok(cwd, [...INIT, '--max-trial-time', '11']);
+    assert.equal((await state(cwd)).contract.maxTrialTime, 11);
+    ok(cwd, CAL); ok(cwd, WIN);
+    verdict(cwd, 'INCONCLUSIVE', 3);
+  });
+
   it('receipt is a read-only preview at an exact cap and cannot invalidate completed proof', async () => {
     ok(cwd, INIT); ok(cwd, CAL); ok(cwd, ['log', '2', '--usd', '1']);
     const path = join(cwd, 'killswitch.json');
     const before = await readFile(path, 'utf8');
+    const dryRun = run(cwd, ['check', '--dry-run']);
+    assert.equal(dryRun.status, 4, dryRun.stdout + dryRun.stderr);
+    assert.match(dryRun.stderr, /Unknown flag.*--dry-run/);
+    assert.equal(await readFile(path, 'utf8'), before, 'a mistaken preview flag must not close the contract');
     const preview = JSON.parse(ok(cwd, ['receipt']).stdout);
     assert.equal(preview.action, 'PARK');
     assert.equal(await readFile(path, 'utf8'), before, 'receipt must not close the contract');

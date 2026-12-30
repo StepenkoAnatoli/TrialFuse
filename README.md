@@ -8,7 +8,7 @@ Set kill criteria before you build. Tiny gains plus high overhead means drop. A 
 
 ## Validity-first v2 quickstart (recommended for new projects)
 
-Use Node.js 20+ from a clone. The numbers are examples; choose meaningful thresholds and a cheap, representative test for your own hypothesis. Explicit `--version 2` opts into the new contract. With a terminal, `node bin/killswitch.js init --version 2` prompts for required fields.
+Use Node.js 20+ from a clone (Node 20.0.0 and current LTS are the CI matrix targets on Linux, macOS and Windows). The numbers are examples; choose meaningful thresholds and a cheap, representative test for your own hypothesis. Explicit `--version 2` opts into the new contract. With a terminal, `node bin/killswitch.js init --version 2` prompts for required fields.
 
 ```sh
 node bin/killswitch.js init --version 2 \
@@ -41,6 +41,8 @@ node bin/killswitch.js result --baseline 70 --with-it 88 --baseline-time 10 --wi
 node bin/killswitch.js check
 node bin/killswitch.js receipt
 ```
+
+All flags use the documented kebab-case names. Unknown, duplicate, misplaced or valueless flags and unexpected positional arguments return exit 4 without applying the command. Use `--flag=value` if a text value begins with a hyphen. Run `killswitch help` for available options.
 
 ### V2 rules
 

@@ -86,7 +86,7 @@ export async function main(argv, io = defaultIo()) {
   try {
     const { command, flags, rest } = parseArgv(argv);
 
-    if (!command || command === 'help' || flags.help || flags.h) {
+    if (!command || command === 'help' || flags.help) {
       io.stdout.write(HELP);
       return 0;
     }
@@ -118,8 +118,24 @@ function defaultIo() {
   };
 }
 
+// Canonical, command-specific names. A typo must not silently change a
+// frozen contract, omit a measurement, or perform a different operation.
+const INIT_FLAGS = 'version project question proof test metric direction min-gain too-small max-overhead aggregation require-cost min-score max-score deadline max-hours max-usd max-extend-hours max-extend-usd max-extend-days drop-if scope baseline-method validity-checks opportunity min-exposure require-evidence follow-up reopen-when next-investment previous reopen-reason max-trial-time max-trial-usd drop-mode';
+const RESULT_COMMON = 'note evidence validity-reason assigned completed salvage';
+const SCORED_FLAGS = 'baseline with-it baseline-time with-it-time baseline-usd with-it-usd used validity';
+const COMMAND_FLAGS = {
+  init: INIT_FLAGS,
+  log: 'usd note',
+  result: RESULT_COMMON + ' ' + SCORED_FLAGS,
+  extend: 'reason days hours usd deadline eligible',
+  calibrate: 'status note evidence',
+  park: 'reason',
+  audit: 'note evidence',
+  check: '', receipt: '', help: '',
+};
+
 function parseArgv(argv) {
-  const flags = {};
+  const raw = new Map();
   const rest = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -127,35 +143,52 @@ function parseArgv(argv) {
       rest.push(...argv.slice(i + 1));
       break;
     }
-    if (arg.startsWith('--')) {
-      const body = arg.slice(2);
+    if (arg === '-h' || arg.startsWith('--')) {
+      const body = arg === '-h' ? 'help' : arg.slice(2);
       const eq = body.indexOf('=');
-      if (eq !== -1) {
-        flags[camel(body.slice(0, eq))] = body.slice(eq + 1);
-        continue;
-      }
-      const key = camel(body);
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith('-')) {
-        flags[key] = next;
-        i += 1;
+      const name = eq < 0 ? body : body.slice(0, eq);
+      if (raw.has(name)) throw new Error(`Duplicate flag: --${name}.`);
+      let value;
+      if (name === 'help') {
+        if (eq >= 0) throw new Error('--help does not take a value.');
+        value = true;
+      } else if (eq >= 0) {
+        value = body.slice(eq + 1);
       } else {
-        flags[key] = true;
+        const next = argv[i + 1];
+        // Negative decimals are legal values for signed score ranges.
+        if (next !== undefined && (!next.startsWith('-') || /^-\d+(?:\.\d+)?$/.test(next))) {
+          value = next;
+          i += 1;
+        }
       }
-      continue;
+      raw.set(name, value);
+    } else if (arg.startsWith('-')) {
+      throw new Error(`Unknown option: ${arg}.`);
+    } else {
+      rest.push(arg);
     }
-    if (arg.startsWith('-') && arg.length === 2) {
-      flags[arg.slice(1)] = true;
-      continue;
-    }
-    rest.push(arg);
   }
   const command = rest.shift();
+  if (command && !Object.hasOwn(COMMAND_FLAGS, command)) throw new Error(`Unknown command: ${command}`);
+  let allowed = command ? COMMAND_FLAGS[command] : '';
+  if (command === 'result' && rest[0] === 'fail') allowed = RESULT_COMMON + ' validity';
+  if (command === 'result' && rest[0] === 'invalid') allowed = RESULT_COMMON;
+  const flags = Object.create(null);
+  for (const [name, value] of raw) {
+    if (name !== 'help' && !allowed.split(' ').filter(Boolean).includes(name)) {
+      throw new Error(`Unknown flag for ${command || 'killswitch'}: --${name}.`);
+    }
+    if (name !== 'help' && (value === undefined || !value.trim())) {
+      // Retain the familiar diagnostics for existing callers.
+      if (name === 'evidence') throw new Error('--evidence needs a file path.');
+      throw new Error(`--${name} needs a value (text or numeric value).`);
+    }
+    flags[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
+  }
+  const positionalLimit = command === 'log' || command === 'result' ? 1 : 0;
+  if (rest.length > positionalLimit) throw new Error(`Unexpected positional arguments for ${command || 'killswitch'}.`);
   return { command, flags, rest };
-}
-
-function camel(flag) {
-  return flag.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 }
 
 async function cmdInit(flags, io) {
@@ -405,6 +438,7 @@ async function cmdResult(rest, flags, io) {
   return withLock(io.cwd, async () => {
     const { state } = await loadReady(io);
     if (state.version === 1 && ['validity', 'validityReason', 'assigned', 'completed', 'salvage'].some(k => flags[k] !== undefined)) throw new Error('Validity-first result flags require v2.');
+    if (state.version === 1 && outcome === 'fail' && flags.evidence !== undefined) throw new Error('--evidence for result fail requires v2.');
     if (outcome === 'invalid' && state.version !== 2) throw new Error('result invalid needs v2.');
     await refuseIfTerminal(state, io, { allowAtCap: state.version === 2 });
     const independentStop = state.version === 2 && outcome === 'fail' && !state.extension && state.results.length === 1;
@@ -544,7 +578,8 @@ async function cmdExtend(flags, io) {
 
     const contract = state.contract;
     if (state.version === 2 && ['days', 'deadline', 'hours', 'usd'].some(k => flags[k] !== undefined && !hasText(flags[k]))) throw new Error('Extension flags require values.');
-    if (state.version === 2 && flags.days !== undefined && flags.deadline !== undefined) throw new Error('Choose --days or --deadline, not both.');
+    if (state.version === 1 && flags.eligible !== undefined) throw new Error('--eligible requires v2.');
+    if (flags.days !== undefined && flags.deadline !== undefined) throw new Error('Choose --days or --deadline, not both.');
     if (state.version === 2 && flags.eligible !== 'yes') throw new Error('extend requires --eligible yes attesting the frozen follow-up eligibility.');
     const extra = { hours: 0, usd: 0, days: 0, deadline: contract.deadline };
 

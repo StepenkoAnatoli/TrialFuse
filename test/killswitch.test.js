@@ -1,13 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { hashContract } from '../src/store.js';
 import { evaluate } from '../src/verdict.js';
 
-const BIN = join(import.meta.dirname, '..', 'bin', 'killswitch.js');
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'killswitch.js');
 
 const INIT = [
   'init',
@@ -92,6 +93,52 @@ describe('killswitch', () => {
 
   afterEach(async () => {
     await rm(cwd, { recursive: true, force: true });
+  });
+
+  it('rejects unknown, duplicate and misplaced flags before creating or changing state', async () => {
+    for (const args of [
+      [...INIT, '--max-hr', '2'],
+      [...INIT, '--min-gain=2'],
+      [...INIT, '--minGain', '2'],
+      [...INIT, '--deadline'],
+      [...INIT, '--max-usd='],
+      [...INIT, 'extra'],
+    ]) {
+      const r = run(cwd, args);
+      assert.equal(r.status, 4, JSON.stringify(args) + r.stdout + r.stderr);
+      assert.match(r.stderr, /Unknown flag|Duplicate flag|needs a value|Unexpected positional/);
+      await assert.rejects(readFile(join(cwd, 'killswitch.json')), { code: 'ENOENT' });
+    }
+    assert.equal(run(cwd, INIT).status, 0);
+    const before = await readFile(join(cwd, 'killswitch.json'), 'utf8');
+    for (const args of [
+      ['log', '1', '--ussd', '10'],
+      ['log', '1', '--usd', '1', '--usd=0'],
+      ['log', '1', '2'],
+      ['log', '1', '--note'],
+      ['check', '--baseline', '70'],
+      ['receipt', 'extra'],
+      ['result', 'fail', '--note', 'example', '--baseline', '99'],
+      [...WIN, '--used', 'no'],
+      ['check', '--bogus', '--help'],
+      ['-x'],
+    ]) {
+      const r = run(cwd, args);
+      assert.equal(r.status, 4, JSON.stringify(args) + r.stdout + r.stderr);
+      assert.match(r.stderr, /Unknown (?:flag|option)|Duplicate flag|needs a value|Unexpected positional/);
+      assert.equal(await readFile(join(cwd, 'killswitch.json'), 'utf8'), before);
+    }
+  });
+
+  it('accepts documented help, equals values and signed decimal score bounds', async () => {
+    assert.equal(run(cwd, ['--help']).status, 0);
+    assert.equal(run(cwd, ['init', '-h']).status, 0);
+    assert.equal(run(cwd, ['help']).status, 0);
+    assert.equal(run(cwd, ['--help', '-h']).status, 4);
+    const args = INIT.map((value, i) => INIT[i - 1] === '--max-score' ? '50' : value);
+    assert.equal(run(cwd, [...args, '--min-score', '-100']).status, 0);
+    assert.equal((await readState(cwd)).contract.minScore, -100);
+    assert.equal(run(cwd, ['log', '1', '--usd=0', '--note=--literal']).status, 0);
   });
 
   it('init stores a SHA-256 of the frozen contract and the original question', async () => {
