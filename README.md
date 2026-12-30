@@ -70,6 +70,10 @@ A result reports **VALID** or **INVALID** with a reason, separately from the che
 
 See the [approved design](docs/validity-first-decision.md) and [implementation decisions](docs/DECISIONS.md).
 
+### Reading exact guardrails
+
+`check` displays time and cost comparisons separately using the exact measured operands and frozen limits, including zero-baseline and absolute-cap cases. The receipt retains the original stored reasons and also provides a derived `display` object for presentation. Previously recorded reasons may contain rounded ratios; they remain untouched and verified for historical compatibility. The displayed comparisons do not alter any verdict.
+
 ## Legacy v1 quickstart
 
 The numbers below are example settings, not universal defaults. `init` asks for your own bars.

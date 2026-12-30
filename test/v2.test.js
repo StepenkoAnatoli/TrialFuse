@@ -293,6 +293,63 @@ describe('validity-first v2 CLI', () => {
     }
   });
 
+  it('explains exact time comparisons below, at and above the ratio boundary', async () => {
+    for (const [time, relation, action, code, status] of [
+      ['14.99999', '<', 'INCONCLUSIVE', 3, 'met'],
+      ['15', '=', 'INCONCLUSIVE', 3, 'met'],
+      ['15.00001', '>', 'DROP', 1, 'exceeded'],
+    ]) {
+      const dir = join(cwd, time); await mkdir(dir);
+      ok(dir, INIT); ok(dir, CAL);
+      ok(dir, set(set(WIN, '--with-it', '72'), '--with-it-time', time));
+      const check = verdict(dir, action, code);
+      assert.ok(check.stdout.includes(`Time ratio: ${time} / 10 ${relation} 1.5x (${status}).`), check.stdout);
+      assert.doesNotMatch(check.stdout, /measured overhead 1\.5x/);
+      const r = JSON.parse(ok(dir, ['receipt']).stdout);
+      assert.ok(r.display.comparisons.includes(`Time ratio: ${time} / 10 ${relation} 1.5x (${status}).`));
+      assert.match(r.trial.reason, /measured overhead 1\.5x/); // original persisted reason unchanged
+      assert.doesNotMatch(r.display.trialReason, /measured overhead/);
+    }
+  });
+
+  it('separates exact cost-only, absolute, and zero-baseline guardrails', async () => {
+    ok(cwd, INIT); ok(cwd, CAL);
+    ok(cwd, [...set(set(WIN, '--with-it', '72'), '--with-it-time', '10'),
+      '--baseline-usd', '1', '--with-it-usd', '1.51']);
+    const cost = verdict(cwd, 'DROP', 1).stdout;
+    assert.match(cost, /Time ratio: 10 \/ 10 < 1\.5x \(met\)/);
+    assert.match(cost, /Cost ratio: \$1\.51 \/ \$1 > 1\.5x \(exceeded\)/);
+
+    const absolute = join(cwd, 'absolute'); await mkdir(absolute);
+    ok(absolute, [...INIT, '--max-trial-time', '11', '--max-trial-usd', '1']);
+    ok(absolute, CAL);
+    ok(absolute, [...set(set(set(WIN, '--with-it', '72'), '--baseline-time', '0'), '--with-it-time', '11'),
+      '--baseline-usd', '0', '--with-it-usd', '1.01']);
+    const capped = verdict(absolute, 'DROP', 1).stdout;
+    assert.match(capped, /Time ratio: not applicable \(zero baseline; absolute cap applies\)/);
+    assert.match(capped, /Time absolute: 11 = 11 \(met\)/);
+    assert.match(capped, /Cost ratio: not applicable \(zero baseline; absolute cap applies\)/);
+    assert.match(capped, /Cost absolute: \$1\.01 > \$1 \(exceeded\)/);
+
+    const ratioAndAbsolute = join(cwd, 'ratio-plus-cap'); await mkdir(ratioAndAbsolute);
+    ok(ratioAndAbsolute, [...INIT, '--max-trial-time', '11']);
+    ok(ratioAndAbsolute, CAL);
+    ok(ratioAndAbsolute, set(WIN, '--with-it', '72'));
+    const cappedTime = verdict(ratioAndAbsolute, 'DROP', 1).stdout;
+    assert.match(cappedTime, /Time ratio: 12 \/ 10 < 1\.5x \(met\)/);
+    assert.match(cappedTime, /Time absolute: 12 > 11 \(exceeded\)/);
+  });
+
+  it('explains cost ratios with zero baseline and no absolute cap without pretending 0/0 is a ratio', async () => {
+    ok(cwd, INIT); ok(cwd, CAL);
+    ok(cwd, [...set(WIN, '--with-it', '72'), '--baseline-usd', '0', '--with-it-usd', '0']);
+    assert.match(verdict(cwd, 'INCONCLUSIVE', 3).stdout, /Cost ratio: undefined \(\$0 \/ \$0\); no increase \(met\)/);
+    const positive = join(cwd, 'positive'); await mkdir(positive);
+    ok(positive, INIT); ok(positive, CAL);
+    ok(positive, [...set(WIN, '--with-it', '72'), '--baseline-usd', '0', '--with-it-usd', '0.01']);
+    assert.match(verdict(positive, 'DROP', 1).stdout, /Cost ratio: undefined \(\$0\.01 \/ \$0\); positive increase \(exceeded\)/);
+  });
+
   it('refuses a misspelled frozen absolute cap instead of accepting a winning result without it', async () => {
     const typo = run(cwd, [...INIT, '--max-trial-tme', '11']);
     assert.equal(typo.status, 4, typo.stdout + typo.stderr);

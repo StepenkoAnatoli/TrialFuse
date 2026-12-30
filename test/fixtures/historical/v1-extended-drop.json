@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "createdAt": "2026-12-30T20:45:36.221Z",
+  "contract": {
+    "project": "Historical fixture",
+    "question": "Does the synthetic candidate improve the baseline?",
+    "proof": "Gain of 15 points with no more than 1.5x overhead",
+    "test": "Paired fixture",
+    "metric": "points",
+    "direction": "higher",
+    "minGain": 15,
+    "tooSmallGain": 5,
+    "maxOverhead": 1.5,
+    "aggregationReceipt": "One pair; seconds",
+    "requireCost": false,
+    "minScore": 0,
+    "maxScore": 100,
+    "deadline": null,
+    "maxHours": 2,
+    "maxUsd": 0,
+    "maxExtendHours": 1,
+    "maxExtendUsd": 0,
+    "maxExtendDays": 0,
+    "dropIf": "Verified unacceptable harm"
+  },
+  "contractHash": "063e575b349a29da5dfd56a07af82375cde61ccb212775966ca616133845c1c1",
+  "spend": [],
+  "results": [
+    {
+      "at": "2026-12-30T20:45:36.305Z",
+      "outcome": "scored",
+      "note": "Paired synthetic fixture",
+      "spendHours": 0,
+      "spendUsd": 0,
+      "aggregationReceipt": "One pair; seconds",
+      "baseline": 70,
+      "withIt": 78,
+      "baselineTime": 10,
+      "withItTime": 12,
+      "baselineUsd": null,
+      "withItUsd": null,
+      "used": "yes",
+      "frozenVerdict": "INCONCLUSIVE",
+      "frozenReason": "Gain +8 points, overhead 1.2x. In between KEEP and DROP. One finite follow-up is allowed via killswitch extend."
+    },
+    {
+      "at": "2026-12-30T20:45:36.562Z",
+      "outcome": "scored",
+      "note": "Paired synthetic fixture",
+      "spendHours": 0,
+      "spendUsd": 0,
+      "aggregationReceipt": "One pair; seconds",
+      "baseline": 70,
+      "withIt": 72,
+      "baselineTime": 10,
+      "withItTime": 15.00001,
+      "baselineUsd": null,
+      "withItUsd": null,
+      "used": "yes"
+    }
+  ],
+  "extension": {
+    "at": "2026-12-30T20:45:36.502Z",
+    "reason": "One follow-up",
+    "hours": 1,
+    "usd": 0,
+    "days": 0,
+    "deadline": null
+  },
+  "decision": {
+    "verdict": "DROP",
+    "at": "2026-12-30T20:45:36.562Z",
+    "reason": "Second unsuccessful trial. Gain +2 points <= 5 and overhead 1.5x > 1.5x. Follow-up is exhausted."
+  }
+}

@@ -25,7 +25,7 @@ import {
   totals,
   withLock,
 } from './store.js';
-import { assertDecisionConsistent, classifyV2Trial, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal } from './verdict.js';
+import { assertDecisionConsistent, classifyV2Trial, decisionDisplay, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal } from './verdict.js';
 
 export const EXIT_ERROR = 4;
 
@@ -554,7 +554,7 @@ async function cmdCheck(io) {
       };
       await saveState(state, io.cwd);
     }
-    io.stdout.write(formatCheck(report));
+    io.stdout.write(formatCheck(report, state));
     return report.code;
   });
 }
@@ -821,6 +821,7 @@ async function cmdReceipt(io) {
         : isTerminal(report.verdict) ? 'Stop spending.' : 'Within contract only.';
     io.stdout.write(JSON.stringify({ ...state, budget: effectiveBudget(state), spent: totals(state.spend),
       action: report.verdict, actionIsPreview, reason: report.reason, trial: report.trial ?? null, warnings: report.warnings,
+      display: decisionDisplay(report, state),
       next }, null, 2) + '\n');
     return 0;
   });
