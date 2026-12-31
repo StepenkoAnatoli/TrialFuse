@@ -26,6 +26,13 @@ Use a binary rubric for this narrow question:
   the issue/release changed materially, or the evidence cannot be verified.
   Do not score these as 0.
 
+Keep **validity** separate from the predicted outcome. Check the compiler/toolchain,
+fixture syntax, command qualification and measurement/parser against known passing
+and failing controls before exposing the candidate. A candidate contrary to the
+hypothesis is not automatically invalid when the controls work; score what the
+frozen rubric actually says. A bad or ambiguous measurement/control is INVALID,
+not a reason to change the bar or quietly restart the same contract.
+
 An independent reader should check that the claimed novelty satisfies the rubric.
 TrialFuse checks numeric thresholds, evidence bytes and recorded attestations;
 it cannot decide whether a contribution is novel or worthwhile.

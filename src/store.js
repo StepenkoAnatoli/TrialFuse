@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { access, link, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, link, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 export const FILE_NAME = 'trialfuse.json';
@@ -65,8 +66,52 @@ export function hashBytes(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+// Open before inspecting the file type, without blocking on a FIFO. Hash the
+// same descriptor that was checked; a symlink to a regular file is fine.
+async function openRegularFile(path) {
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error('Expected a regular file.');
+    return handle;
+  } catch (err) {
+    await handle.close();
+    throw err;
+  }
+}
+
+async function readRegularFile(path, encoding) {
+  const handle = await openRegularFile(path);
+  try {
+    return await handle.readFile(encoding);
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function hashFile(path) {
-  return hashBytes(await readFile(path));
+  const handle = await openRegularFile(path);
+  try {
+    const hash = createHash('sha256');
+    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+    return hash.digest('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
+// JSON stores the decimal as a Number, not the integer units. A safe integer
+// can still lose a unit when converted to that Number near the upper bound.
+// Refuse values that cannot round-trip rather than silently changing a bar,
+// score, time or cost on disk. Historical canonical Numbers still round-trip.
+function assertStorableDecimal(units, scale, label) {
+  const factor = 10 ** scale;
+  const magnitude = Math.abs(units);
+  const remainder = magnitude % factor;
+  const whole = (magnitude - remainder) / factor;
+  const fraction = String(remainder).padStart(scale, '0').replace(/0+$/, '');
+  const exact = `${units < 0 ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+  if (String(units / factor) !== exact) throw new Error(`${label} cannot be stored exactly as a decimal.`);
+  return units;
 }
 
 function parseDecimalUnits(text, scale, label, unitName) {
@@ -80,7 +125,7 @@ function parseDecimalUnits(text, scale, label, unitName) {
   const padded = frac.padEnd(scale, '0');
   const units = Number(whole) * (10 ** scale) + Number(padded || '0');
   if (!Number.isSafeInteger(units)) throw new Error(`${label} is outside the exact range.`);
-  return units;
+  return assertStorableDecimal(units, scale, label);
 }
 
 export function parseScaled(value, label) {
@@ -98,7 +143,7 @@ export function parseScaled(value, label) {
   }
   const units = Number(whole) * DECIMAL_SCALE + Number(frac.padEnd(DECIMAL_PLACES, '0') || '0');
   if (!Number.isSafeInteger(units)) throw new Error(`${label} is outside the exact decimal range.`);
-  return negative ? -units : units;
+  return assertStorableDecimal(negative ? -units : units, DECIMAL_PLACES, label);
 }
 
 export function scaledFromStored(value, label) {
@@ -214,14 +259,15 @@ function pidAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // EPERM is not evidence that the process has exited.
+    return err?.code !== 'ESRCH';
   }
 }
 
 async function readLock(path) {
   try {
-    const raw = await readFile(path, 'utf8');
+    const raw = await readRegularFile(path, 'utf8');
     if (!raw.trim()) return { ok: false, raw };
     const lock = JSON.parse(raw);
     if (!lock || typeof lock !== 'object' || !Number.isInteger(lock.pid) || typeof lock.token !== 'string') {
@@ -266,16 +312,31 @@ async function createExclusive(path, body) {
 
 async function recoverDeadLock(path, stderr) {
   const current = await readLock(path);
-  if (!current.ok) return false;
-  if (pidAlive(current.lock.pid)) return false;
-  const again = await readLock(path);
-  if (!again.ok || again.lock.token !== current.lock.token || again.lock.pid !== current.lock.pid) {
-    return false;
+  if (!current.ok || pidAlive(current.lock.pid)) return false;
+  // Serialize stale-lock removals. Without this guard, two recoverers can both
+  // validate the dead owner, and the second can unlink the first's live lock.
+  // A crash during recovery may leave this guard behind; fail closed rather
+  // than recursively recovering it. Normal acquisition does not need it.
+  const guard = `${path}.recover`;
+  let handle;
+  try {
+    handle = await open(guard, 'wx');
+  } catch (err) {
+    if (err?.code === 'EEXIST') return false;
+    throw err;
   }
-  if (pidAlive(again.lock.pid)) return false;
-  await unlink(path).catch(() => {});
-  stderr.write(`Recovered stale ${LOCK_NAME}: pid ${current.lock.pid} is not running.\n`);
-  return true;
+  try {
+    const again = await readLock(path);
+    if (!again.ok || again.lock.token !== current.lock.token || again.lock.pid !== current.lock.pid || pidAlive(again.lock.pid)) {
+      return false;
+    }
+    await unlink(path);
+    stderr.write(`Recovered stale ${LOCK_NAME}: pid ${current.lock.pid} is not running.\n`);
+    return true;
+  } finally {
+    await handle.close();
+    await unlink(guard).catch(() => {});
+  }
 }
 
 export async function withLock(cwd, fn, stderr = process.stderr) {
@@ -299,7 +360,7 @@ export async function withLock(cwd, fn, stderr = process.stderr) {
       if (err?.code !== 'EEXIST') throw err;
       if (await recoverDeadLock(path, stderr)) continue;
       if (Date.now() - started > 5000) {
-        throw new Error(`Could not lock ${FILE_NAME}.`);
+        throw new Error(`Could not lock ${FILE_NAME}. If all TrialFuse processes are stopped, inspect any leftover ${LOCK_NAME} or ${LOCK_NAME}.recover before removing it manually.`);
       }
       await new Promise((resolveWait) => setTimeout(resolveWait, 20));
     }
@@ -310,7 +371,7 @@ export async function loadState(cwd = process.cwd()) {
   const path = filePath(cwd);
   let raw;
   try {
-    raw = await readFile(path, 'utf8');
+    raw = await readRegularFile(path, 'utf8');
   } catch (err) {
     if (err && err.code === 'ENOENT') {
       const old = await access(resolve(cwd, OLD_FILE_NAME)).then(() => true, () => false);

@@ -6,4 +6,5 @@ import { main } from '../src/cli.js';
 process.stdout.on('error', (err) => { if (err.code !== 'EPIPE') throw err; });
 
 const code = await main(process.argv.slice(2));
-process.exit(code);
+// Let stdout/stderr drain before exiting, including receipts written to a slow pipe.
+process.exitCode = code;

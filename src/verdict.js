@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   centsFromStored,
@@ -9,7 +8,7 @@ import {
   fromCents,
   fromMinutes,
   fromScaled,
-  hashBytes,
+  hashFile,
   minutesFromStored,
   scaledFromStored,
   todayISO,
@@ -167,7 +166,7 @@ export async function evidenceStatus(result, cwd = process.cwd()) {
   if (!result?.evidence) return { ok: true };
   const path = resolve(cwd, result.evidence.path);
   try {
-    const current = hashBytes(await readFile(path));
+    const current = await hashFile(path);
     if (current !== result.evidence.sha256) {
       return { ok: false, warning: `Evidence file changed: ${result.evidence.path}` };
     }
@@ -522,7 +521,10 @@ async function evaluateV2(state, { now, cwd, ignoreDecision, allowAtCap }) {
   for (const r of [...state.calibrations, ...state.results, ...state.audits]) {
     if (!r.evidence) continue;
     const e = await evidenceStatus(r, cwd);
-    if (!e.ok) warnings.push(`${e.warning} (historical receipt preserved; review before relying on it).`);
+    if (!e.ok) {
+      extra.evidenceIssue = true;
+      warnings.push(`${e.warning} (historical receipt preserved; review before relying on it).`);
+    }
   }
   for (const a of state.audits) warnings.push(`Audit ${a.at}: ${a.note}`);
   const latest = state.results.at(-1);
