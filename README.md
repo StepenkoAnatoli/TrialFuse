@@ -28,15 +28,16 @@ Run from the project directory. The CLI creates a local `trialfuse.json`; no API
 
 ## What real use taught us
 
-Three separate 50-trial field investigations exercised the decision process against existing Blood compiler issues.
+Four sets of 50 trials exercised the CLI on Blood compiler, library and application issues. Each set used its own scoring rules.
 
 | Trial set | KEEP | DROP | PARK | Still open (v1) |
 |---|---:|---:|---:|---:|
 | [First 50](docs/field-trial-blood-50.md) | 37 | 9 | 4 | 0 |
 | [Separately scored 50](docs/field-trial-blood-scored.md) | 27 | 2 | 19 | 2 |
 | [0.2.1 follow-up 50](docs/field-trial-blood-021.md) | 22 | 19 | 9 | 0 |
+| [PR #9 paired inputs](field/blood-low/README.md) | 14 | 35 | 1 | 0 |
 
-These are scoped investment decisions, not counts of new bugs or proof that the CLI outperforms manual judgment. Independent scoring exposed overly easy KEEP criteria. The field-use fixes support exact minute input (`log 7m`), improved interactive validation, explicit invalid outcomes, and safer persistence on filesystems without hard links. The latest field audit also exposed reproducible edge failures in stale-lock recovery, evidence handling, receipt output and extreme decimal storage; the follow-up report documents the narrow fixes and retained evidence. For a practical example of stronger evidence criteria, see the [bounded contribution trial](docs/contribution-trial-template.md).
+A KEEP authorizes only the next scoped review. In the [paired-input study](field/blood-low/RESULTS.md), an unsupported option earned KEEP while two consistently wrong outputs earned DROP. Choose a metric that captures the decision you actually face. Check the reference version and inspect the raw output before relying on a score. For a practical example of stronger evidence criteria, see the [bounded contribution trial](docs/contribution-trial-template.md).
 
 ## Validity-first v2 quickstart (recommended for new projects)
 
@@ -107,6 +108,10 @@ See the [approved design](docs/validity-first-decision.md), [implementation deci
 For contributions to existing issues, decide what *materially new, useful evidence* would justify the next investment before testing. A repeat of an already established fact is not automatically a win. Use the [worked bounded contribution trial](docs/contribution-trial-template.md) for a binary novelty rubric, passing controls, and separate KEEP/DROP/PARK examples. The owner judges novelty; no new scoring machinery is required.
 
 When using `--evidence`, the hash covers only the selected file, not files or URLs mentioned in its text. Include actual relevant output in one evidence file, hash a retained archive, or independently verify each referenced file against a manifest. A verified hash does not establish that a claim is true.
+
+### Recording evidence and limits on this branch
+
+Keep evidence separate from the active contract and lock. Use the exact filename, including any leading spaces. V2 dates a result after verifying its evidence and calibration, so finish verification before the UTC deadline. Enter budgets like `20m` and log once for each measured interval. Retain exact seconds separately when a trial lasts less than a minute. Exposure and extension days must be whole numbers. Check the receipt if a process stops before acknowledging a write, since retrying an already saved log can count it twice.
 
 ### Reading exact guardrails
 

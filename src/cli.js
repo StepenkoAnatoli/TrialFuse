@@ -1,9 +1,10 @@
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { access } from 'node:fs/promises';
+import { access, realpath } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import {
   addDays,
+  assertBudgetSums,
   createState,
   effectiveBudget,
   FILE_NAME,
@@ -12,6 +13,7 @@ import {
   hashContract,
   hashFile,
   loadState,
+  lockPath,
   minutesFromStored,
   parseDate,
   fromCents,
@@ -382,8 +384,8 @@ const ANSWER_CHECKS = {
   maxExtendHours: (v) => { parseHourMinutes(v, 'Max extend hours'); },
   maxExtendUsd: (v) => { parseUsdCents(v, 'Max extend USD'); },
   maxExtendDays: (v, a) => {
-    const days = parseNonNegativeNumber(v, 'Max extend days');
-    if (a.version === '2' && !Number.isSafeInteger(days)) throw new Error('Max extend days must be an integer.');
+    if (a.version === '2') integerFlag(v, 'Max extend days');
+    else parseNonNegativeNumber(v, 'Max extend days');
   },
   dropMode: oneOf('Drop mode', ['both', 'gain', 'overhead', 'either'], false),
   minExposure: (v) => { integerFlag(v, 'Minimum completed exposure', 1); },
@@ -467,7 +469,9 @@ function normalizeContract(answers) {
 
   const maxExtendHours = fromMinutes(parseHourMinutes(answers.maxExtendHours, 'Max extend hours'));
   const maxExtendUsd = fromCents(parseUsdCents(answers.maxExtendUsd, 'Max extend USD'));
-  const maxExtendDays = parseNonNegativeNumber(answers.maxExtendDays, 'Max extend days');
+  const maxExtendDays = answers.version === '2'
+    ? integerFlag(answers.maxExtendDays, 'Max extend days')
+    : parseNonNegativeNumber(answers.maxExtendDays, 'Max extend days');
   if (maxExtendHours == null || maxExtendUsd == null || maxExtendDays == null) {
     throw new Error('Freeze the maximum extension hours, USD, and days at init.');
   }
@@ -523,6 +527,7 @@ async function cmdLog(rest, flags, io) {
     if (state.version === 2 && state.results.length && !state.extension) {
       throw new Error('No further spending until the frozen follow-up is approved via extend.');
     }
+    assertBudgetSums(state);
     await saveState(state, io.cwd);
     io.stdout.write(`Logged ${/[hm]/.test(rest[0]) ? rest[0].trim() : `${hours}h`}` + (usd ? ` and $${usd}` : '') + '.\n');
     return 0;
@@ -555,7 +560,11 @@ async function cmdResult(rest, flags, io) {
       aggregationReceipt: state.contract.aggregationReceipt,
     };
 
-    if (state.version === 2) await fillV2Trial(entry, state, flags, io);
+    if (state.version === 2) {
+      await fillV2Trial(entry, state, flags, io);
+      // A slow evidence read can cross the inclusive UTC deadline.
+      entry.at = new Date().toISOString();
+    }
     if (independentStop && (entry.validityClaim !== 'valid' || !entry.evidenceVerified)) {
       throw new Error('An independent hard stop after the first trial requires valid attestation and verified evidence.');
     }
@@ -696,8 +705,7 @@ async function cmdExtend(flags, io) {
       if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
       extra.deadline = deadline;
     } else if (hasText(flags.days)) {
-      const days = parseNonNegativeNumber(flags.days, 'Days');
-      if (state.version === 2 && !Number.isSafeInteger(days)) throw new Error('Days must be an integer.');
+      const days = state.version === 2 ? integerFlag(flags.days, 'Days') : parseNonNegativeNumber(flags.days, 'Days');
       if (!days) throw new Error('Days must be greater than 0.');
       extra.days = days;
       const base = state.version === 2 && contract.deadline ? contract.deadline : contract.deadline && contract.deadline > todayISO() ? contract.deadline : todayISO();
@@ -755,6 +763,7 @@ async function cmdExtend(flags, io) {
       days: extra.days,
       deadline: extra.deadline,
     };
+    assertBudgetSums(state);
     await saveState(state, io.cwd);
     const budget = effectiveBudget(state);
     io.stdout.write(`Extended. Reason recorded: ${state.extension.reason}\n`);
@@ -821,7 +830,7 @@ const V2_INIT_FLAGS = ['scope', 'baselineMethod', 'validityChecks', 'opportunity
 
 function integerFlag(value, label, min = 0) {
   const n = parseNumber(value, label);
-  if (!Number.isSafeInteger(n) || n < min) throw new Error(`${label} must be an integer >= ${min}.`);
+  if (/\.\d*[1-9]/.test(String(value)) || !Number.isSafeInteger(n) || n < min) throw new Error(`${label} must be an integer >= ${min}.`);
   return n;
 }
 
@@ -832,7 +841,8 @@ async function normalizeV2FlagsOnly(flags, io) {
   if (maxTrialTime != null && maxTrialTime < 0) throw new Error('Max trial time must be >= 0.');
   let parent = null;
   if (flags.previous !== undefined || flags.reopenReason !== undefined) {
-    const previous = resolve(io.cwd, requiredText(flags.previous, 'Previous contract file'));
+    requiredText(flags.previous, 'Previous contract file');
+    const previous = resolve(io.cwd, flags.previous);
     const reopenReason = requiredText(flags.reopenReason, 'Reopen reason (new evidence or different use case)');
     if (basename(previous) !== FILE_NAME || dirname(previous) === resolve(io.cwd)) throw new Error('Use a prior trialfuse.json in a distinct directory.');
     const { state } = await loadState(dirname(previous));
@@ -852,7 +862,6 @@ async function normalizeV2Contract(flags, base, io) {
   const requireEvidence = parseUsed(requiredText(flags.requireEvidence, 'Require evidence')) === 'yes';
   const scoreRange = parseScaled(base.maxScore, 'Max score') - parseScaled(base.minScore, 'Min score');
   if (!Number.isSafeInteger(scoreRange) || parseScaled(base.minGain, 'Minimum gain') > scoreRange) throw new Error('Minimum gain exceeds the exact score range.');
-  if (!Number.isSafeInteger(base.maxExtendDays)) throw new Error('Max extend days must be an integer.');
   const { maxTrialTime, maxTrialUsd, parent } = await normalizeV2FlagsOnly(flags, io);
   return {
     schemaVersion: 2,
@@ -871,8 +880,14 @@ async function normalizeV2Contract(flags, base, io) {
 
 async function optionalEvidence(flags, io) {
   if (flags.evidence === undefined) return null;
-  const path = requiredText(flags.evidence, 'Evidence file');
-  return { path, sha256: await hashFile(resolve(io.cwd, path)) };
+  // Paths are literal. Trimming may select an entirely different file.
+  const path = flags.evidence;
+  const absolute = resolve(io.cwd, path);
+  const target = await realpath(absolute);
+  if (target === await realpath(filePath(io.cwd)) || target === await realpath(lockPath(io.cwd))) {
+    throw new Error('Evidence must be separate from the active contract and lock.');
+  }
+  return { path, sha256: await hashFile(absolute) };
 }
 
 async function fillV2Trial(entry, state, flags, io) {

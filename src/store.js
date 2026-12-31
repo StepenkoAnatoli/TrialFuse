@@ -183,14 +183,14 @@ function decimalHourMinutes(text, label) {
     throw new Error(`${label} must be a non-negative decimal, or minutes such as 7m or 1h30m.`);
   }
   const [whole, frac = ''] = text.split('.');
-  const scale = frac.length;
-  const units = Number(whole) * (10 ** scale) + Number(frac || '0');
-  const minutes = units * 60;
-  const denom = 10 ** scale;
-  if (minutes % denom !== 0) {
+  // A finite decimal number of whole minutes is a multiple of 0.05h.
+  // Check the digits before Number can erase a sub-minute residue.
+  const fraction = frac.replace(/0+$/, '');
+  const hundredths = Number(fraction.padEnd(2, '0'));
+  if (fraction.length > 2 || hundredths % 5 !== 0) {
     throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise. Write minutes as 7m or 1h30m.`);
   }
-  return minutes / denom;
+  return Number(whole) * 60 + (hundredths / 5) * 3;
 }
 
 // Never accept minutes that would come back different from the stored hours.
@@ -659,6 +659,20 @@ export async function createState(state, cwd = process.cwd()) {
     await rename(tmp, path);
   });
   return path;
+}
+
+// Check new sums before publishing a log or extension. Individually
+// representable addends do not guarantee a representable receipt.
+export function assertBudgetSums(state) {
+  const spent = totals(state.spend);
+  const { contract: c, extension: ext } = state;
+  const minutes = minutesFromStored(c.maxHours ?? 0, 'hours') + minutesFromStored(ext?.hours ?? 0, 'hours');
+  const cents = centsFromStored(c.maxUsd, 'USD') + centsFromStored(ext?.usd ?? 0, 'USD');
+  for (const [label, m, amount] of [['Total spend', spent.minutes, spent.cents], ['Budget', minutes, cents]]) {
+    storableMinutes(m, label);
+    if (!Number.isSafeInteger(amount)) throw new Error(`${label} is outside the exact cents range.`);
+    assertStorableDecimal(amount, 2, label);
+  }
 }
 
 export function effectiveBudget(state) {
