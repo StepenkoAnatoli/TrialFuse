@@ -1,0 +1,301 @@
+{
+  "2756": {
+    "A": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "-S",
+          "\\p{Ll}",
+          "-"
+        ],
+        "stdin": "a1\nA1\n",
+        "start": "2026-12-31T02:29:02.172821+00:00",
+        "ns": 9336539,
+        "rc": 0,
+        "out": "a1\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": false
+    },
+    "B": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "-S",
+          "\\p{Ll}1",
+          "-"
+        ],
+        "stdin": "a1\nA1\n",
+        "start": "2026-12-31T02:29:02.182542+00:00",
+        "ns": 8376552,
+        "rc": 0,
+        "out": "a1\nA1\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": true
+    }
+  },
+  "2758": {
+    "A": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "-U",
+          "--json",
+          "\\W*",
+          "-"
+        ],
+        "stdin": "ab\ncd\n",
+        "start": "2026-12-31T02:29:02.192086+00:00",
+        "ns": 37931232,
+        "rc": 0,
+        "out": "{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"<stdin>\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"lines\":{\"text\":\"ab\\n\"},\"line_number\":1,\"absolute_offset\":0,\"submatches\":[{\"match\":{\"text\":\"\"},\"start\":0,\"end\":0},{\"match\":{\"text\":\"\"},\"start\":1,\"end\":1},{\"match\":{\"text\":\"\\n\"},\"start\":2,\"end\":3}]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"lines\":{\"text\":\"cd\\n\"},\"line_number\":2,\"absolute_offset\":3,\"submatches\":[{\"match\":{\"text\":\"\"},\"start\":1,\"end\":1},{\"match\":{\"text\":\"\\n\"},\"start\":2,\"end\":3}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"binary_offset\":null,\"stats\":{\"elapsed\":{\"secs\":0,\"nanos\":98496,\"human\":\"0.000098s\"},\"searches\":1,\"searches_with_match\":1,\"bytes_searched\":6,\"bytes_printed\":510,\"matched_lines\":2,\"matches\":5}}}\n{\"data\":{\"elapsed_total\":{\"human\":\"0.035422s\",\"nanos\":35421768,\"secs\":0},\"stats\":{\"bytes_printed\":510,\"bytes_searched\":6,\"elapsed\":{\"human\":\"0.000098s\",\"nanos\":98496,\"secs\":0},\"matched_lines\":2,\"matches\":5,\"searches\":1,\"searches_with_match\":1}},\"type\":\"summary\"}\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": false
+    },
+    "B": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "-U",
+          "--json",
+          "\\W+",
+          "-"
+        ],
+        "stdin": "ab\ncd\n",
+        "start": "2026-12-31T02:29:02.230361+00:00",
+        "ns": 8735041,
+        "rc": 0,
+        "out": "{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"<stdin>\"}}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"lines\":{\"text\":\"ab\\n\"},\"line_number\":1,\"absolute_offset\":0,\"submatches\":[{\"match\":{\"text\":\"\\n\"},\"start\":2,\"end\":3}]}}\n{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"lines\":{\"text\":\"cd\\n\"},\"line_number\":2,\"absolute_offset\":3,\"submatches\":[{\"match\":{\"text\":\"\\n\"},\"start\":2,\"end\":3}]}}\n{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"<stdin>\"},\"binary_offset\":null,\"stats\":{\"elapsed\":{\"secs\":0,\"nanos\":98395,\"human\":\"0.000098s\"},\"searches\":1,\"searches_with_match\":1,\"bytes_searched\":6,\"bytes_printed\":390,\"matched_lines\":2,\"matches\":2}}}\n{\"data\":{\"elapsed_total\":{\"human\":\"0.006552s\",\"nanos\":6552190,\"secs\":0},\"stats\":{\"bytes_printed\":390,\"bytes_searched\":6,\"elapsed\":{\"human\":\"0.000098s\",\"nanos\":98395,\"secs\":0},\"matched_lines\":2,\"matches\":2,\"searches\":1,\"searches_with_match\":1}},\"type\":\"summary\"}\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": true
+    }
+  },
+  "11505": {
+    "A": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "--vimgrep",
+          "-v",
+          "-A1",
+          "a",
+          "-"
+        ],
+        "stdin": "b\naa\n",
+        "start": "2026-12-31T02:29:02.239955+00:00",
+        "ns": 2991595,
+        "rc": 0,
+        "out": "<stdin>:1:b\n<stdin>-2-1-aa\n<stdin>-2-2-aa\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": true
+    },
+    "B": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "--vimgrep",
+          "-v",
+          "-C1",
+          "a",
+          "-"
+        ],
+        "stdin": "b\naa\n",
+        "start": "2026-12-31T02:29:02.243856+00:00",
+        "ns": 2574630,
+        "rc": 0,
+        "out": "<stdin>:1:b\n<stdin>-2-1-aa\n<stdin>-2-2-aa\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": true
+    }
+  },
+  "10697": {
+    "A": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "a",
+          "-"
+        ],
+        "stdin": "ar\nb\n\u0000",
+        "start": "2026-12-31T02:29:02.247237+00:00",
+        "ns": 2337089,
+        "rc": 0,
+        "out": "ar\nbinary file matches (found \"\\0\" byte around offset 5)\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": true
+    },
+    "B": {
+      "reference": {
+        "argv": [
+          "rg16",
+          "--no-config",
+          "--line-buffered",
+          "a",
+          "-"
+        ],
+        "stdin": "ar\nb\n\u0000",
+        "start": "2026-12-31T02:29:02.249957+00:00",
+        "ns": 4042526,
+        "rc": 0,
+        "out": "ar\nbinary file matches (found \"\\0\" byte around offset 5)\n",
+        "err": "",
+        "locale": "C"
+      },
+      "agrees": true
+    }
+  },
+  "11493": {
+    "A": {
+      "a": [
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-x\n+X\n a\n@@ -2,4 +2,3 @@\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.255185+00:00",
+          "ns": 2909524,
+          "rc": 1,
+          "out": "",
+          "err": "error: b: No such file or directory\n",
+          "locale": "C"
+        },
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-x\n+X\n a\n@@ -2,4 +2,3 @@\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.258302+00:00",
+          "ns": 3060657,
+          "rc": 1,
+          "out": "",
+          "err": "error: b: No such file or directory\n",
+          "locale": "C"
+        }
+      ],
+      "b": [
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-x\n+X\n a\n@@ -2,4 +2,3 @@\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.261653+00:00",
+          "ns": 3587665,
+          "rc": 1,
+          "out": "",
+          "err": "error: patch failed: b:2\nerror: b: patch does not apply\n",
+          "locale": "C"
+        },
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-x\n+X\n a\n@@ -2,4 +2,3 @@\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.265338+00:00",
+          "ns": 2219606,
+          "rc": 1,
+          "out": "",
+          "err": "error: patch failed: b:2\nerror: b: patch does not apply\n",
+          "locale": "C"
+        }
+      ]
+    },
+    "B": {
+      "a": [
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,5 +1,4 @@\n-x\n+X\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.268475+00:00",
+          "ns": 2402771,
+          "rc": 1,
+          "out": "",
+          "err": "error: b: No such file or directory\n",
+          "locale": "C"
+        },
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,5 +1,4 @@\n-x\n+X\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.271007+00:00",
+          "ns": 2949212,
+          "rc": 1,
+          "out": "",
+          "err": "error: b: No such file or directory\n",
+          "locale": "C"
+        }
+      ],
+      "b": [
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,5 +1,4 @@\n-x\n+X\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.274281+00:00",
+          "ns": 2407678,
+          "rc": 0,
+          "out": "",
+          "err": "",
+          "locale": "C"
+        },
+        {
+          "argv": [
+            "git",
+            "apply",
+            "--check",
+            "-p0"
+          ],
+          "stdin": "--- a\n+++ b\n@@ -1,5 +1,4 @@\n-x\n+X\n a\n-\n b\n-y\n+Y\n",
+          "start": "2026-12-31T02:29:02.276863+00:00",
+          "ns": 2118517,
+          "rc": 0,
+          "out": "",
+          "err": "",
+          "locale": "C"
+        }
+      ]
+    }
+  }
+}
