@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   centsFromStored,
@@ -9,7 +8,7 @@ import {
   fromCents,
   fromMinutes,
   fromScaled,
-  hashBytes,
+  hashFile,
   minutesFromStored,
   scaledFromStored,
   todayISO,
@@ -18,7 +17,9 @@ import {
 
 const SCALE = 10 ** DECIMAL_PLACES;
 
-function decisionDay(state, now) {
+// zone: hours from UTC, to ask what the day was somewhere else.
+function decisionDay(state, now, zone = null) {
+  if (zone != null) return new Date(now.getTime() + zone * 3_600_000).toISOString().slice(0, 10);
   return state.version === 2 ? now.toISOString().slice(0, 10) : todayISO(now);
 }
 
@@ -146,12 +147,12 @@ export function classifyScore(gainUnits, overhead, contract) {
   return 'INCONCLUSIVE';
 }
 
-export function budgetOverrun(state, now = new Date(), spend = totals(state.spend)) {
+export function budgetOverrun(state, now = new Date(), spend = totals(state.spend), zone = null) {
   const budget = effectiveBudget(state);
   const minutes = spend.minutes ?? minutesFromStored(spend.hours ?? 0, 'hours');
   const cents = spend.cents ?? centsFromStored(spend.usd ?? 0, 'usd');
   const over = [];
-  if (budget.deadline && decisionDay(state, now) > budget.deadline) {
+  if (budget.deadline && decisionDay(state, now, zone) > budget.deadline) {
     over.push(`deadline ${budget.deadline} passed`);
   }
   if (budget.maxHours != null && minutes > minutesFromStored(budget.maxHours, 'maxHours')) {
@@ -167,7 +168,7 @@ export async function evidenceStatus(result, cwd = process.cwd()) {
   if (!result?.evidence) return { ok: true };
   const path = resolve(cwd, result.evidence.path);
   try {
-    const current = hashBytes(await readFile(path));
+    const current = await hashFile(path);
     if (current !== result.evidence.sha256) {
       return { ok: false, warning: `Evidence file changed: ${result.evidence.path}` };
     }
@@ -190,7 +191,7 @@ export function ceilingWarning(result, contract) {
   return null;
 }
 
-async function trialVerdict(result, state, { now, cwd }) {
+async function trialVerdict(result, state, { cwd, zone, evidenceAs }) {
   const contract = state.contract;
   if (result.outcome === 'fail') {
     return { verdict: 'DROP', reason: `Drop condition hit: ${contract.dropIf}.` };
@@ -199,7 +200,8 @@ async function trialVerdict(result, state, { now, cwd }) {
     return { verdict: 'INCONCLUSIVE', reason: 'Failed adoption test: the thing was not used.' };
   }
 
-  const evidence = result.evidence ? await evidenceStatus(result, cwd) : { ok: true };
+  const evidence = !result.evidence ? { ok: true }
+    : evidenceAs ? { ok: evidenceAs === 'ok' } : await evidenceStatus(result, cwd);
   const gain = gainOf(result, contract);
   const overhead = overheadFlags(result, contract);
   let verdict = classifyScore(gain, overhead, contract);
@@ -211,7 +213,7 @@ async function trialVerdict(result, state, { now, cwd }) {
       usd: result.spendUsd,
       minutes: minutesFromStored(result.spendHours, 'spendHours'),
       cents: centsFromStored(result.spendUsd, 'spendUsd'),
-    });
+    }, zone);
     if (atResult.length > 0) {
       return {
         verdict: 'DROP',
@@ -246,12 +248,18 @@ async function trialVerdict(result, state, { now, cwd }) {
   return { verdict: 'INCONCLUSIVE', reason: why, gain, overhead, evidence };
 }
 
-export async function evaluate(state, { now = new Date(), cwd = process.cwd(), ignoreDecision = false, allowAtCap = false } = {}) {
+export async function evaluate(state, { now = new Date(), cwd = process.cwd(), ignoreDecision = false, allowAtCap = false, zone = null, evidenceAs = null } = {}) {
   if (state.version === 2) return evaluateV2(state, { now, cwd, ignoreDecision, allowAtCap });
   const contract = state.contract;
   const warnings = [];
   const budget = budgetSummary(state, now);
   const growth = budgetGrowth(state);
+
+  const latest = state.results.at(-1) ?? null;
+  if (latest?.evidence) {
+    const evidence = await evidenceStatus(latest, cwd);
+    if (!evidence.ok) warnings.push(evidence.warning);
+  }
 
   if (!ignoreDecision && (state.decision?.verdict === 'KEEP' || state.decision?.verdict === 'DROP')) {
     return finish(state.decision.verdict, state.decision.verdict === 'KEEP' ? 0 : 1, state.decision.reason, {
@@ -259,19 +267,13 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd(), i
     });
   }
 
-  const latest = state.results.at(-1) ?? null;
   const ceiling = ceilingWarning(latest, contract);
   if (ceiling) warnings.push(ceiling);
-
-  if (latest?.evidence) {
-    const evidence = await evidenceStatus(latest, cwd);
-    if (!evidence.ok) warnings.push(evidence.warning);
-  }
   if (latest?.aggregationReceipt) {
     warnings.push(`Aggregation receipt: ${latest.aggregationReceipt}`);
   }
 
-  const over = budgetOverrun(state, now);
+  const over = budgetOverrun(state, now, undefined, zone);
   const trials = state.results.length;
 
   if (trials === 0) {
@@ -287,7 +289,7 @@ export async function evaluate(state, { now = new Date(), cwd = process.cwd(), i
 
   const current = latest.frozenVerdict
     ? { verdict: latest.frozenVerdict, reason: latest.frozenReason }
-    : await trialVerdict(latest, state, { now, cwd });
+    : await trialVerdict(latest, state, { cwd, zone, evidenceAs });
 
   if (trials >= 2) {
     if (current.verdict === 'KEEP') {
@@ -340,7 +342,19 @@ export async function assertDecisionConsistent(state, cwd = process.cwd()) {
     }
   }
   if (!state.decision) return;
-  const derived = await evaluate(state, { cwd, ignoreDecision: true, ...(state.version === 2 ? { now: new Date(state.decision.at) } : {}) });
+  const { decision } = state;
+  const derived = await evaluate(state, { cwd, ignoreDecision: true, ...(state.version === 2 ? { now: new Date(decision.at) } : {}) });
+  if (state.version === 1 && derived.verdict !== decision.verdict && Date.parse(decision.at) <= Date.now()) {
+    // A v1 day is the local day of whoever recorded it, and its evidence was checked
+    // then. Neither a trip nor a later change of the file undoes the decision, but
+    // on this path the saved reason has to match as well.
+    for (const zone of [null, -12, 0, 14]) {
+      for (const evidenceAs of ['ok', 'changed']) {
+        const then = await evaluate(state, { cwd, ignoreDecision: true, now: new Date(decision.at), zone, evidenceAs });
+        if (then.verdict === decision.verdict && then.reason === decision.reason) return;
+      }
+    }
+  }
   if (derived.verdict !== state.decision.verdict || (state.version === 2 && derived.reason !== state.decision.reason)) {
     throw new Error(`${'trialfuse.json'} cached decision is not re-derivable from the records.`);
   }
@@ -437,8 +451,21 @@ export function formatCheck(report, state) {
   lines.push(`Budget growth: ${report.growth}`);
   if (report.trial) lines.push(`Trial: ${report.trial.validity}; ${display.trialReason}`);
   lines.push(...display.comparisons);
+  if (state.results.length === 2) {
+    const [first] = state.results;
+    lines.push(`First trial: ${first.observedValidity === 'INVALID' ? 'INVALID' : first.outcome === 'scored' ? `gain ${fromScaled(gainOf(first, state.contract))}` : first.outcome}; this verdict comes from ${state.extension ? 'the follow-up' : 'a later hard stop'}.`);
+  }
+  const parent = state.contract.parent;
+  if (parent) lines.push(`Reopened after ${parent.verdict}: ${parent.reopenReason}`);
   for (const warning of report.warnings) lines.push(`Warning: ${warning}`);
-  return `${lines.join('\n')}\n`;
+  return `${lines.map(oneLine).join('\n')}\n`;
+}
+
+// Stored text is printed on one line without control characters, so that a note
+// cannot look like a verdict.
+export function oneLine(text) {
+  return String(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, (c) => (
+    c === '\n' ? '\\n' : `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
 }
 
 function formatNumber(n) {
@@ -522,7 +549,10 @@ async function evaluateV2(state, { now, cwd, ignoreDecision, allowAtCap }) {
   for (const r of [...state.calibrations, ...state.results, ...state.audits]) {
     if (!r.evidence) continue;
     const e = await evidenceStatus(r, cwd);
-    if (!e.ok) warnings.push(`${e.warning} (historical receipt preserved; review before relying on it).`);
+    if (!e.ok) {
+      extra.evidenceIssue = true;
+      warnings.push(`${e.warning} (historical receipt preserved; review before relying on it).`);
+    }
   }
   for (const a of state.audits) warnings.push(`Audit ${a.at}: ${a.note}`);
   const latest = state.results.at(-1);

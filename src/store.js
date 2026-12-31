@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { access, link, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, link, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 export const FILE_NAME = 'trialfuse.json';
@@ -65,8 +66,52 @@ export function hashBytes(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+// Open before inspecting the file type, without blocking on a FIFO. Hash the
+// same descriptor that was checked; a symlink to a regular file is fine.
+async function openRegularFile(path) {
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error('Expected a regular file.');
+    return handle;
+  } catch (err) {
+    await handle.close();
+    throw err;
+  }
+}
+
+async function readRegularFile(path, encoding) {
+  const handle = await openRegularFile(path);
+  try {
+    return await handle.readFile(encoding);
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function hashFile(path) {
-  return hashBytes(await readFile(path));
+  const handle = await openRegularFile(path);
+  try {
+    const hash = createHash('sha256');
+    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
+    return hash.digest('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
+// JSON stores the decimal as a Number, not the integer units. A safe integer
+// can still lose a unit when converted to that Number near the upper bound.
+// Refuse values that cannot round-trip rather than silently changing a bar,
+// score, time or cost on disk. Historical canonical Numbers still round-trip.
+function assertStorableDecimal(units, scale, label) {
+  const factor = 10 ** scale;
+  const magnitude = Math.abs(units);
+  const remainder = magnitude % factor;
+  const whole = (magnitude - remainder) / factor;
+  const fraction = String(remainder).padStart(scale, '0').replace(/0+$/, '');
+  const exact = `${units < 0 ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
+  if (String(units / factor) !== exact) throw new Error(`${label} cannot be stored exactly as a decimal.`);
+  return units;
 }
 
 function parseDecimalUnits(text, scale, label, unitName) {
@@ -80,7 +125,7 @@ function parseDecimalUnits(text, scale, label, unitName) {
   const padded = frac.padEnd(scale, '0');
   const units = Number(whole) * (10 ** scale) + Number(padded || '0');
   if (!Number.isSafeInteger(units)) throw new Error(`${label} is outside the exact range.`);
-  return units;
+  return assertStorableDecimal(units, scale, label);
 }
 
 export function parseScaled(value, label) {
@@ -98,7 +143,7 @@ export function parseScaled(value, label) {
   }
   const units = Number(whole) * DECIMAL_SCALE + Number(frac.padEnd(DECIMAL_PLACES, '0') || '0');
   if (!Number.isSafeInteger(units)) throw new Error(`${label} is outside the exact decimal range.`);
-  return negative ? -units : units;
+  return assertStorableDecimal(negative ? -units : units, DECIMAL_PLACES, label);
 }
 
 export function scaledFromStored(value, label) {
@@ -130,7 +175,22 @@ export function parseHourMinutes(value, label) {
   const text = String(value).trim();
   const parts = /^(?:(0|[1-9]\d*)h)?(?:(0|[1-9]\d*)m)?$/.exec(text);
   if (text && parts) return storableMinutes(Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0), label);
-  return storableMinutes(decimalHourMinutes(text, label), label);
+  return storableMinutes(exactDecimalHourMinutes(text, label), label);
+}
+
+function exactDecimalHourMinutes(text, label) {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
+    throw new Error(`${label} must be a non-negative decimal, or minutes such as 7m or 1h30m.`);
+  }
+  const [whole, frac = ''] = text.split('.');
+  const denominator = 10n ** BigInt(frac.length);
+  const numerator = (BigInt(whole) * denominator + BigInt(frac || '0')) * 60n;
+  if (numerator % denominator !== 0n) {
+    throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise. Write minutes as 7m or 1h30m.`);
+  }
+  const minutes = numerator / denominator;
+  if (minutes > BigInt(MAX_EXACT_MINUTES)) throw new Error(`${label} is too large to store exactly.`);
+  return Number(minutes);
 }
 
 function decimalHourMinutes(text, label) {
@@ -138,14 +198,14 @@ function decimalHourMinutes(text, label) {
     throw new Error(`${label} must be a non-negative decimal, or minutes such as 7m or 1h30m.`);
   }
   const [whole, frac = ''] = text.split('.');
-  const scale = frac.length;
-  const units = Number(whole) * (10 ** scale) + Number(frac || '0');
-  const minutes = units * 60;
-  const denom = 10 ** scale;
-  if (minutes % denom !== 0) {
+  // A finite decimal number of whole minutes is a multiple of 0.05h.
+  // Check the digits before Number can erase a sub-minute residue.
+  const fraction = frac.replace(/0+$/, '');
+  const hundredths = Number(fraction.padEnd(2, '0'));
+  if (fraction.length > 2 || hundredths % 5 !== 0) {
     throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise. Write minutes as 7m or 1h30m.`);
   }
-  return minutes / denom;
+  return Number(whole) * 60 + (hundredths / 5) * 3;
 }
 
 // Never accept minutes that would come back different from the stored hours.
@@ -214,14 +274,15 @@ function pidAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // EPERM is not evidence that the process has exited.
+    return err?.code !== 'ESRCH';
   }
 }
 
 async function readLock(path) {
   try {
-    const raw = await readFile(path, 'utf8');
+    const raw = await readRegularFile(path, 'utf8');
     if (!raw.trim()) return { ok: false, raw };
     const lock = JSON.parse(raw);
     if (!lock || typeof lock !== 'object' || !Number.isInteger(lock.pid) || typeof lock.token !== 'string') {
@@ -251,7 +312,18 @@ async function publishExclusive(path, body, fallback) {
 // Without hard links, the lock itself is an exclusive create: one winner, but a
 // crash before the write leaves an empty lock.
 async function createExclusive(path, body) {
-  const handle = await open(path, 'wx');
+  // On Windows, a recently unlinked lock can briefly reject exclusive
+  // creation with EPERM. Retry only this open, never a write or the command.
+  let handle;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      handle = await open(path, 'wx');
+      break;
+    } catch (err) {
+      if (process.platform !== 'win32' || err.code !== 'EPERM' || attempt >= 3) throw err;
+      await new Promise(resolveWait => setTimeout(resolveWait, 20));
+    }
+  }
   try {
     await handle.writeFile(body);
     await handle.sync();
@@ -266,16 +338,31 @@ async function createExclusive(path, body) {
 
 async function recoverDeadLock(path, stderr) {
   const current = await readLock(path);
-  if (!current.ok) return false;
-  if (pidAlive(current.lock.pid)) return false;
-  const again = await readLock(path);
-  if (!again.ok || again.lock.token !== current.lock.token || again.lock.pid !== current.lock.pid) {
-    return false;
+  if (!current.ok || pidAlive(current.lock.pid)) return false;
+  // Serialize stale-lock removals. Without this guard, two recoverers can both
+  // validate the dead owner, and the second can unlink the first's live lock.
+  // A crash during recovery may leave this guard behind; fail closed rather
+  // than recursively recovering it. Normal acquisition does not need it.
+  const guard = `${path}.recover`;
+  let handle;
+  try {
+    handle = await open(guard, 'wx');
+  } catch (err) {
+    if (err?.code === 'EEXIST') return false;
+    throw err;
   }
-  if (pidAlive(again.lock.pid)) return false;
-  await unlink(path).catch(() => {});
-  stderr.write(`Recovered stale ${LOCK_NAME}: pid ${current.lock.pid} is not running.\n`);
-  return true;
+  try {
+    const again = await readLock(path);
+    if (!again.ok || again.lock.token !== current.lock.token || again.lock.pid !== current.lock.pid || pidAlive(again.lock.pid)) {
+      return false;
+    }
+    await unlink(path);
+    stderr.write(`Recovered stale ${LOCK_NAME}: pid ${current.lock.pid} is not running.\n`);
+    return true;
+  } finally {
+    await handle.close();
+    await unlink(guard).catch(() => {});
+  }
 }
 
 export async function withLock(cwd, fn, stderr = process.stderr) {
@@ -287,21 +374,24 @@ export async function withLock(cwd, fn, stderr = process.stderr) {
     try {
       const body = `${JSON.stringify(meta)}\n`;
       await publishExclusive(path, body, () => createExclusive(path, body));
-      try {
-        return await fn();
-      } finally {
-        const held = await readLock(path);
-        if (held.ok && held.lock.pid === process.pid && held.lock.token === token) {
-          await unlink(path).catch(() => {});
-        }
-      }
+      break;
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err;
       if (await recoverDeadLock(path, stderr)) continue;
       if (Date.now() - started > 5000) {
-        throw new Error(`Could not lock ${FILE_NAME}.`);
+        throw new Error(`Could not lock ${FILE_NAME}. If all TrialFuse processes are stopped, inspect any leftover ${LOCK_NAME} or ${LOCK_NAME}.recover before removing it manually.`);
       }
       await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    }
+  }
+
+  // Errors from a command are never a reason to acquire the lock again.
+  try {
+    return await fn();
+  } finally {
+    const held = await readLock(path);
+    if (held.ok && held.lock.pid === process.pid && held.lock.token === token) {
+      await unlink(path).catch(() => {});
     }
   }
 }
@@ -310,7 +400,7 @@ export async function loadState(cwd = process.cwd()) {
   const path = filePath(cwd);
   let raw;
   try {
-    raw = await readFile(path, 'utf8');
+    raw = await readRegularFile(path, 'utf8');
   } catch (err) {
     if (err && err.code === 'ENOENT') {
       const old = await access(resolve(cwd, OLD_FILE_NAME)).then(() => true, () => false);
@@ -575,8 +665,9 @@ async function writeSynced(path, body, flag = 'w') {
   }
 }
 
+// Never write a contract that loadState would refuse.
 export async function saveState(state, cwd = process.cwd()) {
-  if (state.version === 2) validateState(state);
+  validateState(state);
   const path = filePath(cwd);
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   const body = `${JSON.stringify(state, null, 2)}\n`;
@@ -586,7 +677,7 @@ export async function saveState(state, cwd = process.cwd()) {
 }
 
 export async function createState(state, cwd = process.cwd()) {
-  if (state.version === 2) validateState(state);
+  validateState(state);
   const path = filePath(cwd);
   const body = `${JSON.stringify(state, null, 2)}\n`;
   // The caller holds the lock, so checking and then renaming is safe here, and a
@@ -598,6 +689,27 @@ export async function createState(state, cwd = process.cwd()) {
     await rename(tmp, path);
   });
   return path;
+}
+
+// Individual amounts can be exact while their sum cannot be represented by the
+// existing JSON Number. Check newly recorded aggregates before saving; don't
+// reinterpret historical records that already contain canonical numbers.
+export function assertStorableAggregate({ minutes, cents }, label) {
+  if (!Number.isSafeInteger(minutes) || minutes > MAX_EXACT_MINUTES ||
+      Math.round(fromMinutes(minutes) * 60) !== minutes) {
+    throw new Error(`${label} hours cannot be stored exactly.`);
+  }
+  if (!Number.isSafeInteger(cents)) throw new Error(`${label} USD is outside the exact range.`);
+  assertStorableDecimal(cents, 2, `${label} USD`);
+}
+
+export function assertStorableBudget(state) {
+  const c = state.contract;
+  const e = state.extension ?? {};
+  assertStorableAggregate({
+    minutes: minutesFromStored(c.maxHours ?? 0, 'hours') + minutesFromStored(e.hours ?? 0, 'hours'),
+    cents: centsFromStored(c.maxUsd, 'usd') + centsFromStored(e.usd ?? 0, 'usd'),
+  }, 'Combined budget');
 }
 
 export function effectiveBudget(state) {

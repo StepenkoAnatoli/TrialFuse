@@ -7,6 +7,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { hashContract } from '../src/store.js';
 import { evaluate } from '../src/verdict.js';
+import { logFirst } from './log-first.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 
@@ -63,6 +64,7 @@ function futureDate(days) {
 }
 
 function run(cwd, args) {
+  logFirst(BIN, cwd, args);
   return spawnSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: 'utf8',
@@ -70,6 +72,7 @@ function run(cwd, args) {
 }
 
 function runAsync(cwd, args) {
+  logFirst(BIN, cwd, args);
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [BIN, ...args], { cwd });
     let stdout = '';
@@ -110,6 +113,7 @@ describe('trialfuse', () => {
       await assert.rejects(readFile(join(cwd, 'trialfuse.json')), { code: 'ENOENT' });
     }
     assert.equal(run(cwd, INIT).status, 0);
+    assert.equal(run(cwd, ['log', '1m']).status, 0);
     const before = await readFile(join(cwd, 'trialfuse.json'), 'utf8');
     for (const args of [
       ['log', '1', '--ussd', '10'],
@@ -198,6 +202,7 @@ describe('trialfuse', () => {
     assert.equal(run(cwd, INIT).status, 0);
     assert.equal(run(cwd, MID).status, 0);
     assert.equal(run(cwd, ['extend', '--reason', 'one follow-up', '--hours', '4', '--usd', '5']).status, 0);
+    assert.equal(run(cwd, ['log', '1m']).status, 0);
     assert.equal(run(cwd, MID).status, 0);
     assert.equal(run(cwd, ['check']).status, 1);
 
@@ -487,7 +492,7 @@ describe('trialfuse', () => {
 
   it('DROP when the hours budget is exceeded without proof', () => {
     assert.equal(run(cwd, INIT).status, 0);
-    assert.equal(run(cwd, ['log', '17', '--note', 'spent past the hours']).status, 0);
+    assert.equal(run(cwd, ['log', '17h', '--note', 'spent past the hours']).status, 0);
     const result = run(cwd, ['check']);
     assert.equal(result.status, 1);
     assert.match(result.stdout, /Forced drop/);
@@ -503,6 +508,7 @@ describe('trialfuse', () => {
     assert.match(first.stdout, /^INCONCLUSIVE$/m);
 
     assert.equal(run(cwd, ['extend', '--reason', 'one follow-up', '--hours', '4', '--usd', '5']).status, 0);
+    assert.equal(run(cwd, ['log', '1m']).status, 0);
     assert.equal(run(cwd, MID).status, 0);
     const second = run(cwd, ['check']);
     assert.equal(second.status, 1);

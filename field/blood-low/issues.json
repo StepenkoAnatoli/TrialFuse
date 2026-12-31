@@ -1,0 +1,496 @@
+{
+  "11514": {
+    "title": "[bsqlite] SELECT x fails on a SQLite view defined with SELECT x COLLATE NOCASE",
+    "url": "https://github.com/anomalyco/blood/issues/11514",
+    "updated": "2026-12-29T07:28:37Z",
+    "state": "open",
+    "bodySHA256": "af92c13ce42855b7915341d61516e277eaccd2d4138efa898c371b3dabf120d3",
+    "comments": []
+  },
+  "11511": {
+    "title": "[bsqlite] `round(1e-19,19)` returns zero and `round(1e-31,31)` leaves the input unchanged",
+    "url": "https://github.com/anomalyco/blood/issues/11511",
+    "updated": "2026-12-29T07:28:53Z",
+    "state": "open",
+    "bodySHA256": "3ff6a3d19a9275e2993e7d1b19b68039a9cf0f483613750b6af1e9d47b3e769d",
+    "comments": []
+  },
+  "10995": {
+    "title": "[bsqlite] Double-quoted text in a generated column or partial index makes the whole database unreadable (\"not found\")",
+    "url": "https://github.com/anomalyco/blood/issues/10995",
+    "updated": "2026-12-28T21:36:35Z",
+    "state": "open",
+    "bodySHA256": "24b319e834d60030eeb680f891cc225a5384d40e8435c00fd77d109612e86914",
+    "comments": []
+  },
+  "10696": {
+    "title": "[bsqlite] Malformed JSON is reported as an SQL syntax error",
+    "url": "https://github.com/anomalyco/blood/issues/10696",
+    "updated": "2026-12-28T12:13:36Z",
+    "state": "open",
+    "bodySHA256": "f8411321aa85fad034fbb06eb16feb062bd80b73b5622d4f882463baa95232e5",
+    "comments": []
+  },
+  "10638": {
+    "title": "[bsqlite] Expose sqlite_source_id() to SQL clients so they can distinguish bsqlite from SQLite",
+    "url": "https://github.com/anomalyco/blood/issues/10638",
+    "updated": "2026-12-28T09:58:10Z",
+    "state": "open",
+    "bodySHA256": "c4290400e703db984f778bcc4d10e0fde03d4cf73ba6c0a64c39338b237c7b7a",
+    "comments": []
+  },
+  "10256": {
+    "title": "[bsqlite] `RENAME COLUMN` and `DROP COLUMN` still fail when a trigger is on the same table (remaining case of #7701)",
+    "url": "https://github.com/anomalyco/blood/issues/10256",
+    "updated": "2026-12-30T21:03:13Z",
+    "state": "open",
+    "bodySHA256": "dd1ea20e6247ddd64471be1cce2f2e4880993c84fcf806d9f1e03c498a444f13",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/10256#issuecomment-8234591994",
+        "79a850438ff73cbe2b2eb1a16bce23992140001359ac2fd1bacef295bf799cad"
+      ]
+    ]
+  },
+  "9990": {
+    "title": "[bsqlite] Calculate continuous and discrete percentiles over a query result",
+    "url": "https://github.com/anomalyco/blood/issues/9990",
+    "updated": "2026-12-28T00:21:11Z",
+    "state": "open",
+    "bodySHA256": "e2e169dab59318d1f32ef89400d95d8471e7628b4e2b711e244c5d4377d6acfa",
+    "comments": []
+  },
+  "9989": {
+    "title": "[bsqlite] Support FULL OUTER JOIN for reconciling two snapshots",
+    "url": "https://github.com/anomalyco/blood/issues/9989",
+    "updated": "2026-12-28T00:21:09Z",
+    "state": "open",
+    "bodySHA256": "17f7b888ef3f00e36723e80cf92e21fb94f9ca56e8fcffaf9cd1001a9367dd41",
+    "comments": []
+  },
+  "9988": {
+    "title": "[bsqlite] Support unistr and unistr_quote when replaying SQL literals",
+    "url": "https://github.com/anomalyco/blood/issues/9988",
+    "updated": "2026-12-28T00:21:07Z",
+    "state": "open",
+    "bodySHA256": "7bfa06a22bd519039b5e7db07d913d455ac9ce38c9790a8589d097041935b36c",
+    "comments": []
+  },
+  "9987": {
+    "title": "[bsqlite] Read SQLite JSONB blobs through the existing JSON1 functions",
+    "url": "https://github.com/anomalyco/blood/issues/9987",
+    "updated": "2026-12-28T00:21:05Z",
+    "state": "open",
+    "bodySHA256": "a9d7b495b3ff23d98b616721a5ba18d3b0ed2a296b81eb8a6589e14b9ccf13f5",
+    "comments": []
+  },
+  "9792": {
+    "title": "[bsqlite] Support PRAGMA quick_check, PRAGMA analysis_limit, PRAGMA optimize, and ANALYZE",
+    "url": "https://github.com/anomalyco/blood/issues/9792",
+    "updated": "2026-12-27T23:32:56Z",
+    "state": "open",
+    "bodySHA256": "3c644dc53fddfbbaa6881eff803731392e97e396b129f82da324dc6cdd851a92",
+    "comments": []
+  },
+  "9791": {
+    "title": "[bsqlite] Support PRAGMA data_version for read-only cache invalidation",
+    "url": "https://github.com/anomalyco/blood/issues/9791",
+    "updated": "2026-12-29T21:31:30Z",
+    "state": "open",
+    "bodySHA256": "6bed86cb51afff076add594c99cfbbf2b0090700e6afde891e5f964f706cac04",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/9791#issuecomment-8200527707",
+        "9f440d99797b3df51f4fcdbd83108aff23f246a253a0fe10ed8d5b7dc9e419c6"
+      ]
+    ]
+  },
+  "9765": {
+    "title": "[bsqlite] printf ignores the alternate form of %Q for control characters",
+    "url": "https://github.com/anomalyco/blood/issues/9765",
+    "updated": "2026-12-27T23:28:43Z",
+    "state": "open",
+    "bodySHA256": "2b4fb068487200fc3fa45605fb2a2e13f8a2c741e4eea49dae52fed91ce26a88",
+    "comments": []
+  },
+  "9497": {
+    "title": "[bsqlite] `soundex()` differs from SQLite when H, W, a space or punctuation separates letters with the same code (patch included)",
+    "url": "https://github.com/anomalyco/blood/issues/9497",
+    "updated": "2026-12-27T21:21:05Z",
+    "state": "open",
+    "bodySHA256": "0fa83a5f46172eefcc69b304f7a6f547aaff5a1285690172f666ee5cc6844334",
+    "comments": []
+  },
+  "9084": {
+    "title": "[bsqlite] Support PRAGMA query_only (currently returns Error.Unsupported)",
+    "url": "https://github.com/anomalyco/blood/issues/9084",
+    "updated": "2026-12-27T15:27:07Z",
+    "state": "open",
+    "bodySHA256": "41d847f8cd1b043c63c28dbbfb9b7069d53106f532e0e77a2b283c8080f3ae7c",
+    "comments": []
+  },
+  "8933": {
+    "title": "[bsqlite] JSON functions refuse nan, QNaN and SNaN, which SQLite reads as null",
+    "url": "https://github.com/anomalyco/blood/issues/8933",
+    "updated": "2026-12-27T13:15:35Z",
+    "state": "open",
+    "bodySHA256": "c8b732a05cbe2bdc8287fda63840760e41ac0bbb69972a7bf0484ade86bf23f1",
+    "comments": []
+  },
+  "8416": {
+    "title": "[bsqlite] A join on an expression, such as `f.id = coalesce(n.file, n.id)`, fails with \"query exceeds resource limit\", even for one row",
+    "url": "https://github.com/anomalyco/blood/issues/8416",
+    "updated": "2026-12-27T01:57:37Z",
+    "state": "open",
+    "bodySHA256": "48e8b2667aa163c52ff4ecff1223eae53fd2782126f6698c2d8211caa7b83c85",
+    "comments": []
+  },
+  "8184": {
+    "title": "[bsqlite] NUMERIC affinity stores REAL -9223372036854775808.0 as INTEGER, SQLite keeps it REAL",
+    "url": "https://github.com/anomalyco/blood/issues/8184",
+    "updated": "2026-12-26T23:39:32Z",
+    "state": "open",
+    "bodySHA256": "73cd5c350c0e4b78c1b3c25a8a98a6c0f2e21927cb7791e42fde59bc00bc7464",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/8184#issuecomment-8106362290",
+        "fe7c3e960f10667d9f0a59ae58f7474dbf82f9264cadee245800185bcca5a30b"
+      ],
+      [
+        "https://github.com/anomalyco/blood/issues/8184#issuecomment-8106558855",
+        "7f3a5541f84b03265d0297a919607e355934656b39470bca9d88d38d8811f37a"
+      ]
+    ]
+  },
+  "7689": {
+    "title": "[bsqlite] `json_each`/`json_tree` columns are converted to text when compared with a TEXT column, so `3` matches `'3'`",
+    "url": "https://github.com/anomalyco/blood/issues/7689",
+    "updated": "2026-12-26T18:15:25Z",
+    "state": "open",
+    "bodySHA256": "78796d4327fd50b9668fc20e5ee2372c9ef5d44aa8a05a871ab2435c56c64952",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/7689#issuecomment-8099667069",
+        "fe7c3e960f10667d9f0a59ae58f7474dbf82f9264cadee245800185bcca5a30b"
+      ],
+      [
+        "https://github.com/anomalyco/blood/issues/7689#issuecomment-8099954029",
+        "c7571651de033449df858d9952ff2cca3df11dd86a325edc9d2b4b6b0a8c3be0"
+      ]
+    ]
+  },
+  "9139": {
+    "title": "[bsqlite] FTS5 MATCH rejects NOT, NEAR(), and column filters with Error.Unsupported",
+    "url": "https://github.com/anomalyco/blood/issues/9139",
+    "updated": "2026-12-27T17:20:28Z",
+    "state": "open",
+    "bodySHA256": "51e2ca4337245c9aaf982cdee14f32c727b234824ccf3b7d043b0608686bdd18",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/9139#issuecomment-8126063720",
+        "28a1981b802fe653616bdd8972a5714a574f2729075fb056d00c153c1462775d"
+      ]
+    ]
+  },
+  "4316": {
+    "title": "[bsed] Patterns with back-references do not always take the longest match (patch included)",
+    "url": "https://github.com/anomalyco/blood/issues/4316",
+    "updated": "2026-12-24T23:30:24Z",
+    "state": "open",
+    "bodySHA256": "753dfc730b6d91cd400dbb4c994bf6bbb4c3f37f6c335eeacf90c59e58a5bf57",
+    "comments": []
+  },
+  "4317": {
+    "title": "[bsed] `--posix` still treats `\\w`, `\\s`, `\\b` and similar escapes as GNU extensions (patch included)",
+    "url": "https://github.com/anomalyco/blood/issues/4317",
+    "updated": "2026-12-24T23:30:22Z",
+    "state": "open",
+    "bodySHA256": "1c5408d8484546f4fd16c8a7c0f0767f8478534bf9c52daccac014db8ad9c26c",
+    "comments": []
+  },
+  "11362": {
+    "title": "[bsed] GNU sed 4.9 differences: `\\x2e` in a regex, `--posix` ranges, `s///pp`, `\\u` before empty groups, `0r FILE`",
+    "url": "https://github.com/anomalyco/blood/issues/11362",
+    "updated": "2026-12-29T07:44:33Z",
+    "state": "open",
+    "bodySHA256": "7183093c344253440ed3d9314ca38492208ab0e88c63c0df7cb8ebc64eb06058",
+    "comments": []
+  },
+  "11477": {
+    "title": "[bsed] -s x prints an extra newline after an unterminated first file",
+    "url": "https://github.com/anomalyco/blood/issues/11477",
+    "updated": "2026-12-29T12:41:52Z",
+    "state": "open",
+    "bodySHA256": "183bf34edc0bd534f8920de83189638e8d6119fe78fdd23dbfa5df5a946fcf66",
+    "comments": []
+  },
+  "11485": {
+    "title": "[bsed] With -z, the /[[:cntrl:]]/M address misses the NUL inserted by N",
+    "url": "https://github.com/anomalyco/blood/issues/11485",
+    "updated": "2026-12-29T07:29:05Z",
+    "state": "open",
+    "bodySHA256": "d9299a45bf49ded640f82ea95fd958da3855ba72bd10b5e305e05a3aa7ed82a6",
+    "comments": []
+  },
+  "11497": {
+    "title": "[bsed] Case-insensitive [A-c] replaces d, Z and _ unlike GNU sed",
+    "url": "https://github.com/anomalyco/blood/issues/11497",
+    "updated": "2026-12-29T13:47:37Z",
+    "state": "closed",
+    "bodySHA256": "85ca008984c20f99e54d651e8054f990594b26650445ef9b99330d7aea3ecbce",
+    "comments": []
+  },
+  "11480": {
+    "title": "[bsed] A CRLF line ending in a `-f` script makes `s/a/x/g` fail",
+    "url": "https://github.com/anomalyco/blood/issues/11480",
+    "updated": "2026-12-29T12:52:48Z",
+    "state": "closed",
+    "bodySHA256": "902b6d6f6d5acda23c7c90e32d5a3fd9f03c355535cd13bb8a845d8709f2562e",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/11480#issuecomment-8184641948",
+        "205f50fa9683931fe66554aea4e7b3ac79eae66c25620b1f40cc8c94589451cb"
+      ]
+    ]
+  },
+  "11471": {
+    "title": "[bsed] Spaces around ~ or after + cause valid GNU sed addresses to fail",
+    "url": "https://github.com/anomalyco/blood/issues/11471",
+    "updated": "2026-12-29T12:00:48Z",
+    "state": "closed",
+    "bodySHA256": "9dbedacefe3616e480fec9d08a3ec92cc81a3e09dc379f7cab34c5fce3f615f0",
+    "comments": []
+  },
+  "11469": {
+    "title": "[bsed] $!F prints a different filename from GNU sed 4.9 at a file boundary",
+    "url": "https://github.com/anomalyco/blood/issues/11469",
+    "updated": "2026-12-29T12:52:48Z",
+    "state": "closed",
+    "bodySHA256": "a413e763c511879d7659a653dec97d75621f97963f09eaac30ea951e4e6659f9",
+    "comments": []
+  },
+  "9832": {
+    "title": "[bsed] An empty append loses the final separator on an unterminated input record",
+    "url": "https://github.com/anomalyco/blood/issues/9832",
+    "updated": "2026-12-29T11:20:59Z",
+    "state": "closed",
+    "bodySHA256": "f168a87cf8a4073a66c66a3bb1ec9aff68129e2c56c6ce54b2a9967528d4b981",
+    "comments": []
+  },
+  "5404": {
+    "title": "[bsed] Using `\\1` in the replacement can change what `s` matches, and `-i` saves the wrong text (patch included)",
+    "url": "https://github.com/anomalyco/blood/issues/5404",
+    "updated": "2026-12-25T18:08:43Z",
+    "state": "closed",
+    "bodySHA256": "d897cafb338cc389b5771c88f8bc565031d5cf066eeca98b971ef36f8597b565",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/5404#issuecomment-8061960696",
+        "7aea5ff38bee58c3c4f7f57443e28f2fb05f7f9e9eedaec6d8c4eda361348b10"
+      ],
+      [
+        "https://github.com/anomalyco/blood/issues/5404#issuecomment-8063225491",
+        "73676175204786302769c1ff90ceb38a1c459fdfcdc259047e964e599cf8a182"
+      ]
+    ]
+  },
+  "2538": {
+    "title": "[bjq] strftime/mktime/strflocaltime reject datetime arrays shorter than 8 fields; jq 1.8.2 fills missing fields with 0",
+    "url": "https://github.com/anomalyco/blood/issues/2538",
+    "updated": "2026-12-24T23:35:52Z",
+    "state": "open",
+    "bodySHA256": "82478581004e81fd2f8eb764a83ca2eacf0d904fdf3e909c384111e8d623981f",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/2538#issuecomment-7999290864",
+        "749aa97e29a9a88702d6f183bccfddb882c1923f10b0bc54bb73e72ec0689ef9"
+      ]
+    ]
+  },
+  "2539": {
+    "title": "[bjq] strftime/strflocaltime fail with \"unknown system failure\" for an empty format string",
+    "url": "https://github.com/anomalyco/blood/issues/2539",
+    "updated": "2026-12-24T23:35:50Z",
+    "state": "open",
+    "bodySHA256": "f61c764920612efe509217f9c2352db02b2ab566cc3acfa5f9b253649bd602c0",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/2539#issuecomment-7999264915",
+        "6b487f241d8c14bf6fe40012daaf82d4eacec0594ddaab879b0e6cdfc05937fd"
+      ],
+      [
+        "https://github.com/anomalyco/blood/issues/2539#issuecomment-7999291712",
+        "1f5715eda9779d369d957128a879fc142cba724335346a5f898ef264ab345e96"
+      ],
+      [
+        "https://github.com/anomalyco/blood/issues/2539#issuecomment-7999304659",
+        "846d54b4789d5030f228769f0f527ab2dac56d31088fd16addcad89be3aed2fe"
+      ]
+    ]
+  },
+  "3286": {
+    "title": "[bjq] Regexes such as `[[]`, `[a&&b]`, `a{,2}`, and `\\012` fail or match differently from jq (patch included)",
+    "url": "https://github.com/anomalyco/blood/issues/3286",
+    "updated": "2026-12-24T23:22:45Z",
+    "state": "open",
+    "bodySHA256": "e32d6acd1ff3be68edfbbc92dad7d1c34488f2afae455303f3857431afa203d9",
+    "comments": []
+  },
+  "4589": {
+    "title": "[bjq] `gsub(\"\\\\w+\"; \"X\")` replaces the joiner inside 👩‍💻",
+    "url": "https://github.com/anomalyco/blood/issues/4589",
+    "updated": "2026-12-26T09:45:51Z",
+    "state": "open",
+    "bodySHA256": "b58a45c9b881e8a86b4f97ba9df1a052bf75feb42ccd8ea44ba7b4f106803d14",
+    "comments": []
+  },
+  "11451": {
+    "title": "[bjq] Dynamic slices read both starts from input before either end",
+    "url": "https://github.com/anomalyco/blood/issues/11451",
+    "updated": "2026-12-29T06:52:34Z",
+    "state": "open",
+    "bodySHA256": "2d745bcd412d6dfd954fe6cb3ff5f57782e1b313437d45debdb919f22a6011a3",
+    "comments": []
+  },
+  "11470": {
+    "title": "[bjq] INDEX reads all rows before their keys when both arguments use input",
+    "url": "https://github.com/anomalyco/blood/issues/11470",
+    "updated": "2026-12-29T07:09:52Z",
+    "state": "open",
+    "bodySHA256": "f7f825f62a712a703e4f9adfcd9e4578b4b4237ebb6a2f7388cde95b81561fc3",
+    "comments": []
+  },
+  "11492": {
+    "title": "[bjq] first(until(.; inputs)) consumes the next record after the first match",
+    "url": "https://github.com/anomalyco/blood/issues/11492",
+    "updated": "2026-12-29T07:20:35Z",
+    "state": "open",
+    "bodySHA256": "17748169c053b4490d1517a1fe11b6ebbfcf7714b6691e106761ebfd68c11e22",
+    "comments": []
+  },
+  "11509": {
+    "title": "[bjq] JOIN consumes the lookup key as a second index when its first argument is inputs",
+    "url": "https://github.com/anomalyco/blood/issues/11509",
+    "updated": "2026-12-29T07:27:49Z",
+    "state": "open",
+    "bodySHA256": "30f890724325cba0a81bf3a296f5cb35b8033b625c7a5d23408619b86a19569d",
+    "comments": []
+  },
+  "11513": {
+    "title": "[bjq] `.[input,input] |= input` reads both object keys before the first value",
+    "url": "https://github.com/anomalyco/blood/issues/11513",
+    "updated": "2026-12-29T07:28:34Z",
+    "state": "open",
+    "bodySHA256": "21d5ca5c597f52fe0001361ca5a895f9f5170bffaa029ed3f7e3012c45fa9953",
+    "comments": []
+  },
+  "10936": {
+    "title": "[bjq] `paths(f)` doesn't run `f` on the whole document, so it succeeds where jq fails",
+    "url": "https://github.com/anomalyco/blood/issues/10936",
+    "updated": "2026-12-28T23:26:37Z",
+    "state": "closed",
+    "bodySHA256": "ecae4974d86907eadfe8d3f4b15828aeb8aefa7793c684b2851d40b1c7623d50",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/10936#issuecomment-8163274162",
+        "406031e0782502957b12a2cad3beb638ab5bc61ff70211131e2fc5b7ebb41c7a"
+      ]
+    ]
+  },
+  "11450": {
+    "title": "[bdiff] -t inserts an extra space after é in normal diff output",
+    "url": "https://github.com/anomalyco/blood/issues/11450",
+    "updated": "2026-12-29T11:55:40Z",
+    "state": "open",
+    "bodySHA256": "d9ca544b5eb0565b998ff1c7826e71c8039ecd52440f1dcd6ea3f3130d4aa8b1",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/11450#issuecomment-8184636961",
+        "98ba72ddfb8d5a9cc1e63eaa62e469dbaf83fc892958edf47de3bf49bfdf3b4b"
+      ]
+    ]
+  },
+  "11493": {
+    "title": "[bdiff] -BU1 emits overlapping unified hunks around a blank-line deletion",
+    "url": "https://github.com/anomalyco/blood/issues/11493",
+    "updated": "2026-12-29T07:20:49Z",
+    "state": "open",
+    "bodySHA256": "36b4566a3764165f06b369b81afbcf754fbe584d6b36d30369f4995dcd86ef7b",
+    "comments": []
+  },
+  "11519": {
+    "title": "[bdiff] `--unified -0` drops context that GNU diff retains",
+    "url": "https://github.com/anomalyco/blood/issues/11519",
+    "updated": "2026-12-29T11:56:12Z",
+    "state": "open",
+    "bodySHA256": "a52e8aa01da44eeb92455325a006284181bc518870bd1a03c5c99d76d7d84d40",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/11519#issuecomment-8184650384",
+        "230ed9dcd7714e21672e41d1429f422adcc4bfba42e70c9b7e2da3dfb9d9440b"
+      ]
+    ]
+  },
+  "11491": {
+    "title": "[bdiff] -q and -s leave filenames with spaces unquoted, making file pairs ambiguous",
+    "url": "https://github.com/anomalyco/blood/issues/11491",
+    "updated": "2026-12-29T12:10:12Z",
+    "state": "closed",
+    "bodySHA256": "bc4348c17f107b2e7427cb068a57cc91965d8572b38759ed1572f3043a54f295",
+    "comments": []
+  },
+  "5167": {
+    "title": "[bdiff] `-y -W N` counts non-ASCII text as zero columns, so long lines are not cut and the right column shifts",
+    "url": "https://github.com/anomalyco/blood/issues/5167",
+    "updated": "2026-12-27T10:21:36Z",
+    "state": "closed",
+    "bodySHA256": "033ad39e7ceac7c9d712fc622c494c8d939fded24e56b6205a6cd310b8c93800",
+    "comments": []
+  },
+  "2756": {
+    "title": "[bgrep] -S smart-case differs from rg 16.0.0: literal-free patterns fold, uppercase \\p{Lu} blocks folding",
+    "url": "https://github.com/anomalyco/blood/issues/2756",
+    "updated": "2026-12-30T17:39:07Z",
+    "state": "open",
+    "bodySHA256": "bdb2c1de3c8f3deb918790880429d779f507d2d76ab9bd75f8e342d6a5493a70",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/2756#issuecomment-8018881837",
+        "7f3140704ff1806adbc35dec131a8e1df92e468f01655a2fc09b20cec5552602"
+      ],
+      [
+        "https://github.com/anomalyco/blood/issues/2756#issuecomment-8229298260",
+        "10032e9a64288e23e49b94d6e344e1d7d34d58b2cd4c663de323a450a5226ac6"
+      ]
+    ]
+  },
+  "2758": {
+    "title": "[bgrep] -U --json merges consecutive lines into one match record where rg emits one record per line",
+    "url": "https://github.com/anomalyco/blood/issues/2758",
+    "updated": "2026-12-26T04:05:40Z",
+    "state": "open",
+    "bodySHA256": "c83e86adaf30abd22dffdb85aac55fcb5b1c19c7bbbe61dea7edaefe1e225a23",
+    "comments": [
+      [
+        "https://github.com/anomalyco/blood/issues/2758#issuecomment-8018883633",
+        "11a9fff62e3b0258e1ee8f710cce719565a451ff3d1f55ba9fad174dc20a9891"
+      ]
+    ]
+  },
+  "11505": {
+    "title": "[bgrep] --vimgrep -v -A1 prints only the first match on a context line",
+    "url": "https://github.com/anomalyco/blood/issues/11505",
+    "updated": "2026-12-29T09:11:28Z",
+    "state": "closed",
+    "bodySHA256": "1c6eaa6fbc5919be475a7b476ddc727b62924e1834186754f5665a68d6432420",
+    "comments": []
+  },
+  "10697": {
+    "title": "[bgrep] Matches before a NUL byte are not printed when the input is a pipe",
+    "url": "https://github.com/anomalyco/blood/issues/10697",
+    "updated": "2026-12-29T00:26:12Z",
+    "state": "closed",
+    "bodySHA256": "fc18876b87c8fd29b1fc31cc668da957a312b27c04af4c6fca75d068d9870cc7",
+    "comments": []
+  }
+}

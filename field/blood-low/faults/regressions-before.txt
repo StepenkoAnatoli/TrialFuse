@@ -1,0 +1,238 @@
+▶ validity-first v2 CLI
+  ✖ rejects fractional exposure even when Number would round it up to the minimum (430.64334ms)
+  ✖ does not round up fractional days before validating them (119.775299ms)
+  ✖ rejects sub-minute residues but accepts exact decimal hours with trailing zeros (243.083091ms)
+  ✖ does not turn a one-cent extension into two cents (653.902573ms)
+  ✖ rejects unrepresentable aggregate spend before it strands a scored trial (406.473459ms)
+  ✖ binds the exact evidence filename even with leading spaces (610.630139ms)
+  ✖ refuses evidence that the command itself will replace or unlink (467.49759ms)
+  ✖ dates a score after the required evidence was checked across UTC midnight (588.656728ms)
+  ✖ never publishes an unreadable extended time budget (488.745994ms)
+  ✖ cannot use the temporary lock as hard-stop evidence (224.498145ms)
+  ✖ links the requested previous directory even when its name begins with a space (654.586892ms)
+✖ validity-first v2 CLI (4894.522179ms)
+ℹ tests 11
+ℹ suites 1
+ℹ pass 0
+ℹ fail 11
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5039.055275
+
+✖ failing tests:
+
+test at test/v2.test.js:50:3
+✖ rejects fractional exposure even when Number would round it up to the minimum (430.64334ms)
+  AssertionError [ERR_ASSERTION]: Recorded result: baseline 70, with-it 88, gain 18, used yes.
+
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:54:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1935:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:59:3
+✖ does not round up fractional days before validating them (119.775299ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:60:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:67:3
+✖ rejects sub-minute residues but accepts exact decimal hours with trailing zeros (243.083091ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:69:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:74:3
+✖ does not turn a one-cent extension into two cents (653.902573ms)
+  AssertionError [ERR_ASSERTION]: Extended. Reason recorded: Resolve named uncertainty
+  Budget now: hours 2, USD 70368744177664.02, deadline none.
+
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:79:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:84:3
+✖ rejects unrepresentable aggregate spend before it strands a scored trial (406.473459ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:87:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:93:3
+✖ binds the exact evidence filename even with leading spaces (610.630139ms)
+  AssertionError [ERR_ASSERTION]: Gain +18 points; measured overhead 1.2x; guardrails met (DROP mode: both); eligible exposure 20/20.
+  + actual - expected
+
+  + 'KEEP'
+  - 'INCONCLUSIVE'
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:101:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'KEEP',
+    expected: 'INCONCLUSIVE',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:106:3
+✖ refuses evidence that the command itself will replace or unlink (467.49759ms)
+  AssertionError [ERR_ASSERTION]: Recorded result: baseline 70, with-it 88, gain 18, used yes.
+
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:111:14)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:117:3
+✖ dates a score after the required evidence was checked across UTC midnight (588.656728ms)
+  AssertionError [ERR_ASSERTION]: Gain +18 points; measured overhead 1.2x; guardrails met (DROP mode: both); eligible exposure 20/20.
+
+  'KEEP' !== 'PARK'
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:141:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'KEEP',
+    expected: 'PARK',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:145:3
+✖ never publishes an unreadable extended time budget (488.745994ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+
+  + {
+  +   at: '2026-12-31T02:27:24.820Z',
+  +   days: 0,
+  +   deadline: null,
+  +   eligibility: 'Resolve named uncertainty',
+  +   hours: 0.016666666666666666,
+  +   reason: 'Resolve named uncertainty',
+  +   usd: 0
+  + }
+  - null
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:151:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { at: '2026-12-31T02:27:24.820Z', reason: 'Resolve named uncertainty', eligibility: 'Resolve named uncertainty', hours: 0.016666666666666666, usd: 0, days: 0, deadline: null },
+    expected: null,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:155:3
+✖ cannot use the temporary lock as hard-stop evidence (224.498145ms)
+  AssertionError [ERR_ASSERTION]: Recorded result: fail.
+
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:159:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:163:3
+✖ links the requested previous directory even when its name begins with a space (654.586892ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+
+  + 'Other'
+  - 'Selected'
+
+      at TestContext.<anonymous> (file://$PIN/test/v2.test.js:171:12)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'Other',
+    expected: 'Selected',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

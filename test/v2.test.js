@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -7,6 +8,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate, budgetOverrun } from '../src/verdict.js';
 import { hashContract } from '../src/store.js';
+import { logFirst } from './log-first.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Does this improve useful work?',
@@ -28,6 +30,7 @@ const set = (args, flag, value) => args.includes(flag) ? args.map((x, i) => args
 const mid = set(WIN, '--with-it', '78');
 const negative = set(set(WIN, '--with-it', '73'), '--with-it-time', '20');
 function run(cwd, args) {
+  logFirst(BIN, cwd, args);
   return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
 }
 function ok(cwd, args) {
@@ -41,12 +44,159 @@ function verdict(cwd, name, code) {
   assert.match(r.stdout, new RegExp('^' + name + '$', 'm'));
   return r;
 }
+function refused(cwd, args) {
+  logFirst(BIN, cwd, args);
+  const before = readFileSync(join(cwd, 'trialfuse.json'), 'utf8');
+  const r = run(cwd, args);
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(cwd, 'trialfuse.json'), 'utf8'), before);
+  return r.stderr;
+}
 async function state(cwd) { return JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8')); }
 
 describe('validity-first v2 CLI', () => {
   let cwd;
   beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'trialfuse-v2-')); });
   afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
+  it('rejects fractional exposure even when Number would round it up to the minimum', async () => {
+    ok(cwd, INIT);
+    ok(cwd, CAL);
+    const result = run(cwd, set(WIN, '--completed', '19.9999999999999999'));
+    assert.equal(result.status, 4, result.stdout);
+    assert.equal((await state(cwd)).results.length, 0);
+    ok(cwd, set(WIN, '--completed', '20.00'));
+  });
+
+  it('does not round up fractional days before validating them', () => {
+    assert.equal(run(cwd, set(INIT, '--max-extend-days', '0.99999999999999999')).status, 4);
+    ok(cwd, set(set(INIT, '--max-extend-days', '1'), '--deadline', '2098-12-31'));
+    ok(cwd, CAL);
+    ok(cwd, mid);
+    assert.equal(run(cwd, [...EXT, '--days', '0.99999999999999999']).status, 4);
+  });
+
+  it('rejects sub-minute residues but accepts exact decimal hours with trailing zeros', async () => {
+    ok(cwd, INIT);
+    assert.equal(run(cwd, ['log', '0.19999999999999998']).status, 4);
+    ok(cwd, ['log', '0.2' + '0'.repeat(350)]);
+    assert.equal((await state(cwd)).spend[0].hours, 0.2);
+  });
+
+  it('does not turn a one-cent extension into two cents', async () => {
+    ok(cwd, set(INIT, '--max-usd', '70368744177664'));
+    ok(cwd, CAL);
+    ok(cwd, mid);
+    const result = run(cwd, [...EXT, '--usd', '0.01']);
+    assert.equal(result.status, 4, result.stdout);
+    assert.equal((await state(cwd)).extension, null);
+    ok(cwd, [...EXT, '--usd', '0.02']);
+  });
+
+  it('rejects unrepresentable aggregate spend before it strands a scored trial', async () => {
+    ok(cwd, set(INIT, '--max-usd', '70368744177665'));
+    ok(cwd, ['log', '1m', '--usd', '70368744177664']);
+    assert.equal(run(cwd, ['log', '1m', '--usd', '0.01']).status, 4);
+    assert.equal((await state(cwd)).spend.length, 1);
+    ok(cwd, CAL);
+    ok(cwd, WIN);
+  });
+
+  it('binds the exact evidence filename even with leading spaces', async () => {
+    await writeFile(join(cwd, ' proof'), 'selected');
+    await writeFile(join(cwd, 'proof'), 'different file');
+    ok(cwd, INIT);
+    ok(cwd, [...CAL, '--evidence', ' proof']);
+    await writeFile(join(cwd, ' proof'), 'changed');
+    assert.match(refused(cwd, WIN), /Evidence file changed:  proof\./);
+    assert.equal((await state(cwd)).calibrations[0].evidence.path, ' proof');
+  });
+
+  it('refuses evidence that the command itself will replace or unlink', async () => {
+    ok(cwd, INIT);
+    ok(cwd, CAL);
+    for (const name of ['./trialfuse.json', 'trialfuse.json.lock']) {
+      const result = run(cwd, [...WIN, '--evidence', name]);
+      assert.equal(result.status, 4, result.stdout);
+      assert.equal((await state(cwd)).results.length, 0);
+    }
+    ok(cwd, WIN);
+  });
+
+  it('dates a score after the required evidence was checked across UTC midnight', async () => {
+    ok(cwd, set(INIT, '--deadline', '2098-12-31'));
+    ok(cwd, CAL); ok(cwd, ['log', '1m']);
+    await writeFile(join(cwd, 'proof'), 'result');
+    // Advance the clock on first opening the proof, leaving real I/O intact.
+    await writeFile(join(cwd, 'clock.cjs'), `
+      const fs = require('node:fs/promises');
+      const original = fs.open;
+      const RealDate = Date;
+      let now = '2098-12-31T23:59:59.999Z';
+      global.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [now])); }
+      };
+      fs.open = async function (path, ...args) {
+        const handle = await original(path, ...args);
+        if (require('node:path').basename(path) === 'proof') now = '2099-01-01T00:00:00.000Z';
+        return handle;
+      };
+      require('node:module').syncBuiltinESMExports();
+    `);
+    const result = spawnSync(process.execPath, ['--require', './clock.cjs', BIN, ...WIN, '--evidence', 'proof'],
+      { cwd, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const r = JSON.parse(ok(cwd, ['receipt']).stdout);
+    assert.equal(r.action, 'PARK', r.reason);
+    assert.match(r.trial.reason, /Late evidence/);
+  });
+
+  it('never publishes an unreadable extended time budget', async () => {
+    ok(cwd, set(INIT, '--max-hours', '1125899906842624m'));
+    ok(cwd, CAL);
+    ok(cwd, mid);
+    const result = run(cwd, [...EXT, '--hours', '1m']);
+    assert.equal(result.status, 4);
+    assert.equal((await state(cwd)).extension, null);
+    verdict(cwd, 'INCONCLUSIVE', 3);
+  });
+
+  it('cannot use the temporary lock as hard-stop evidence', async () => {
+    ok(cwd, INIT);
+    const result = run(cwd, ['result', 'fail', '--validity', 'valid', '--assigned', '0',
+      '--completed', '0', '--validity-reason', 'observed', '--note', 'stop', '--evidence', 'trialfuse.json.lock']);
+    assert.equal(result.status, 4, result.stdout);
+    assert.equal((await state(cwd)).decision, null);
+  });
+
+  it('links the requested previous directory even when its name begins with a space', async () => {
+    for (const dir of ['old', ' old']) {
+      const previous = join(cwd, dir);
+      await mkdir(previous);
+      ok(previous, set(INIT, '--project', dir === 'old' ? 'Other' : 'Selected'));
+      ok(previous, ['park', '--reason', 'done']);
+    }
+    ok(cwd, [...INIT, '--previous', join(' old', 'trialfuse.json'), '--reopen-reason', 'new']);
+    assert.equal((await state(cwd)).contract.parent.project, 'Selected');
+  });
+
+  it('accounts for separate bills before completed proof at the time limit', async () => {
+    ok(cwd, INIT);
+    ok(cwd, CAL);
+    ok(cwd, ['log', '2h']);
+    assert.equal(run(cwd, ['log', '0m', '--usd', '0']).status, 4);
+    ok(cwd, ['log', '0m', '--usd', '1.01']);
+    const r = JSON.parse(ok(cwd, ['receipt']).stdout);
+    assert.deepEqual([r.spent.minutes, r.spent.cents], [120, 101]);
+    assert.equal(run(cwd, WIN).status, 4);
+    verdict(cwd, 'PARK', 5);
+  });
+
+  it('also rejects fractional extension limits before writing legacy contracts', () => {
+    const legacy = ['init', ...INIT.slice(3, INIT.indexOf('--scope'))];
+    assert.equal(run(cwd, set(legacy, '--max-extend-days', '0.5')).status, 4);
+    ok(cwd, set(legacy, '--max-extend-days', '1.00'));
+  });
+
   it('valid timely win is terminal, evidence receipt and next cap preserved', async () => {
     ok(cwd, INIT); verdict(cwd, 'TESTING', 2);
     ok(cwd, CAL); ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
@@ -83,8 +233,7 @@ describe('validity-first v2 CLI', () => {
     await writeFile(join(cwd, 'cal.txt'), 'controls');
     ok(cwd, set(set(INIT, '--require-evidence', 'yes'), '--follow-up', 'none'));
     ok(cwd, [...CAL, '--evidence', 'cal.txt']);
-    ok(cwd, WIN);
-    assert.match(verdict(cwd, 'PARK', 5).stdout, /evidence was not verified/);
+    assert.match(refused(cwd, WIN), /requires evidence.*Nothing was recorded/);
   });
   it('non-use invalidates efficacy but verified hard stop can DROP without calibration', async () => {
     ok(cwd, INIT); ok(cwd, CAL); ok(cwd, set(WIN, '--used', 'no'));
@@ -98,9 +247,8 @@ describe('validity-first v2 CLI', () => {
   });
   it('hard stop without evidence is not a verified negative', () => {
     ok(cwd, set(INIT, '--follow-up', 'none'));
-    ok(cwd, ['result', 'fail', '--validity', 'valid', '--validity-reason', 'claim only',
-      '--assigned', '20', '--completed', '20', '--note', 'not proved']);
-    verdict(cwd, 'PARK', 5);
+    assert.match(refused(cwd, ['result', 'fail', '--validity', 'valid', '--validity-reason', 'claim only',
+      '--assigned', '20', '--completed', '20', '--note', 'not proved']), /hard stop requires evidence/);
   });
   it('overspend ends investment with PARK; late win and extension refused', () => {
     ok(cwd, INIT); ok(cwd, ['log', '1', '--usd', '2']);
@@ -126,29 +274,31 @@ describe('validity-first v2 CLI', () => {
     assert.equal(run(cwd, ['log', '1']).status, 4);
     assert.equal(run(cwd, ['extend', '--reason', 'unattested']).status, 4);
     ok(cwd, EXT);
-    ok(cwd, CAL); ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
+    ok(cwd, ['log', '1m']); ok(cwd, CAL); ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
     assert.equal((await state(cwd)).results[0].frozenVerdict, 'INCONCLUSIVE');
     assert.equal(run(cwd, EXT).status, 4);
   });
   it('failed calibration consumes bounded attempt; follow-up failure PARKs', () => {
     ok(cwd, INIT);
+    ok(cwd, ['log', '1m']);
     ok(cwd, ['calibrate', '--status', 'fail', '--note', 'ceiling in pilot']);
     assert.match(verdict(cwd, 'INCONCLUSIVE', 3).stdout, /Calibration failed/);
     ok(cwd, EXT);
+    ok(cwd, ['log', '1m']);
     ok(cwd, ['calibrate', '--status', 'fail', '--note', 'still not representative']);
     assert.match(verdict(cwd, 'PARK', 5).stdout, /Follow-up exhausted/);
     assert.equal(run(cwd, EXT).status, 4);
   });
   it('second inconclusive trial PARKs while a valid negative follow-up DROPs', async () => {
-    ok(cwd, INIT); ok(cwd, CAL); ok(cwd, mid); ok(cwd, EXT); ok(cwd, CAL); ok(cwd, mid);
+    ok(cwd, INIT); ok(cwd, CAL); ok(cwd, mid); ok(cwd, EXT); ok(cwd, ['log', '1m']); ok(cwd, CAL); ok(cwd, mid);
     verdict(cwd, 'PARK', 5); assert.equal(run(cwd, WIN).status, 4);
     const next = join(cwd, 'negative'); await mkdir(next);
-    ok(next, INIT); ok(next, CAL); ok(next, mid); ok(next, EXT); ok(next, CAL);
+    ok(next, INIT); ok(next, CAL); ok(next, mid); ok(next, EXT); ok(next, ['log', '1m']); ok(next, CAL);
     ok(next, negative); verdict(next, 'DROP', 1);
   });
   it('no first calibration never authorizes a large apparent win', () => {
-    ok(cwd, set(INIT, '--follow-up', 'none')); ok(cwd, WIN);
-    assert.match(verdict(cwd, 'PARK', 5).stdout, /No verified calibration/);
+    ok(cwd, set(INIT, '--follow-up', 'none'));
+    assert.match(refused(cwd, WIN), /no calibration/);
   });
   it('historical terminal decision survives evidence loss; audit is visible', async () => {
     await writeFile(join(cwd, 'evidence.txt'), 'controls and result');
@@ -162,12 +312,14 @@ describe('validity-first v2 CLI', () => {
     assert.deepEqual((await state(cwd)).decision, old);
     assert.match(verdict(cwd, 'KEEP', 0).stdout, /Suspend reliance/);
   });
-  it('modified calibration evidence before scoring makes trial invalid', async () => {
+  it('modified calibration evidence refuses the score until the exact file is back', async () => {
     await writeFile(join(cwd, 'cal.txt'), 'controls');
     ok(cwd, set(INIT, '--follow-up', 'none'));
     ok(cwd, [...CAL, '--evidence', 'cal.txt']);
     await writeFile(join(cwd, 'cal.txt'), 'changed');
-    ok(cwd, WIN); assert.match(verdict(cwd, 'PARK', 5).stdout, /No verified calibration/);
+    assert.match(refused(cwd, WIN), /Evidence file changed: cal\.txt.*Nothing was recorded/);
+    await writeFile(join(cwd, 'cal.txt'), 'controls');
+    ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
   });
   it('v2 absolute caps handle zero baseline measurements when frozen', () => {
     const init = [...INIT, '--max-trial-time', '5', '--max-trial-usd', '0.20'];
@@ -250,7 +402,7 @@ describe('validity-first v2 CLI', () => {
     verdict(cwd, 'INCONCLUSIVE', 3);
     assert.equal(run(cwd, EXT).status, 4);
     assert.equal(run(cwd, [...EXT, '--hours', '1']).status, 4);
-    ok(cwd, [...EXT, '--hours', '1', '--usd', '1']); ok(cwd, CAL); ok(cwd, WIN);
+    ok(cwd, [...EXT, '--hours', '1', '--usd', '1']); ok(cwd, ['log', '1m']); ok(cwd, CAL); ok(cwd, WIN);
     verdict(cwd, 'KEEP', 0);
   });
   it('rejects extension date with absent deadline, fractional days, and bare flags', () => {

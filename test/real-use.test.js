@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../src/cli.js';
-import { formatMinutes, fromMinutes, minutesFromStored, parseHourMinutes } from '../src/store.js';
+import { formatMinutes, fromMinutes, minutesFromStored, parseHourMinutes, withLock } from '../src/store.js';
+import { logFirst } from './log-first.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Q?', '--proof', 'P', '--test', 'T',
@@ -25,7 +26,7 @@ function freshFolder() {
   beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'trialfuse-use-')); });
   afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
 }
-const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
+const run = (args) => { logFirst(BIN, cwd, args); return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' }); };
 const ok = (args) => { const r = run(args); assert.equal(r.status, 0, r.stdout + r.stderr); return r; };
 const state = async () => JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8'));
 
@@ -51,10 +52,11 @@ describe('hours and minutes', () => {
 
   it('takes the same forms for frozen and extension limits', async () => {
     ok(set(set(INIT, '--max-hours', '50m'), '--max-extend-hours', '10m'));
+    ok(['log', '1m']);
     ok(['calibrate', '--status', 'fail', '--note', 'n']);
     assert.match(run(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '11m']).stderr, /cannot exceed/);
     ok(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '10m']);
-    ok(['log', '59m']);
+    ok(['log', '58m']);
     assert.equal(run(['check']).status, 3);
     ok(['log', '1m']);
     assert.equal(run(['check']).status, 5);
@@ -141,6 +143,36 @@ require('node:module').syncBuiltinESMExports();\n`;
     await preload();
     assert.equal((await start(INIT)).status, 0);
     assert.equal((await start(['check'])).status, 2);
+  });
+
+  it('retries a transient Windows EPERM only on exclusive lock creation', async () => {
+    ok(INIT);
+    const busy = `${NO_LINKS}
+Object.defineProperty(process, 'platform', {value: 'win32'});
+const open = fs.promises.open;
+let busy = true;
+fs.promises.open = async (file, flags, ...rest) => {
+  if (busy && flags === 'wx' && String(file).endsWith('trialfuse.json.lock')) {
+    busy = false;
+    throw Object.assign(new Error('lock deletion pending'), { code: 'EPERM' });
+  }
+  return open(file, flags, ...rest);
+};
+require('node:module').syncBuiltinESMExports();`;
+    await writeFile(join(cwd, 'no-links.cjs'), busy);
+    const result = await start(['log', '1m']);
+    assert.equal(result.status, 0, result.err);
+    assert.equal((await state()).spend.length, 1);
+  });
+
+  it('never retries a command that reports EEXIST after acquiring the lock', async () => {
+    let calls = 0;
+    const error = Object.assign(new Error('command failed'), { code: 'EEXIST' });
+    await assert.rejects(withLock(cwd, async () => {
+      if (++calls === 1) throw error;
+    }), error);
+    assert.equal(calls, 1);
+    assert.deepEqual(await readdir(cwd), []);
   });
 
   it('still lets one command write at a time', async () => {
@@ -254,9 +286,11 @@ describe('what fifty contracts showed', () => {
 
   it('says at once when a recorded result is INVALID, and why', () => {
     ok(INIT);
-    assert.match(ok(SCORE).stdout, /^Trial: INVALID; No verified calibration for this attempt\. .*attempt is used\.$/m);
+    ok(['calibrate', '--status', 'pass', '--note', 'n']);
+    assert.match(ok(set(SCORE, '--used', 'no')).stdout, /^Trial: INVALID; Tool not used.*attempt is used\.$/m);
     ok(['extend', '--eligible', 'yes', '--reason', 'r']);
     ok(['calibrate', '--status', 'pass', '--note', 'n']);
+    ok(['log', '1m']);
     assert.doesNotMatch(ok(SCORE).stdout, /INVALID/);
   });
 
