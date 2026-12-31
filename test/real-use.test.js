@@ -9,6 +9,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../src/cli.js';
 import { formatMinutes, fromMinutes, minutesFromStored, parseHourMinutes, withLock } from '../src/store.js';
+import { logFirst } from './log-first.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Q?', '--proof', 'P', '--test', 'T',
@@ -25,7 +26,7 @@ function freshFolder() {
   beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'trialfuse-use-')); });
   afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
 }
-const run = (args) => spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
+const run = (args) => { logFirst(BIN, cwd, args); return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' }); };
 const ok = (args) => { const r = run(args); assert.equal(r.status, 0, r.stdout + r.stderr); return r; };
 const state = async () => JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8'));
 

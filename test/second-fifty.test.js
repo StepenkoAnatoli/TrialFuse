@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { logFirst } from './log-first.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const V1 = ['init', '--project', 'Demo', '--question', 'Q?', '--proof', 'P', '--test', 'T',
@@ -21,7 +22,8 @@ const set = (args, flag, value) => args.map((x, i) => args[i - 1] === flag ? val
 const day = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
 
 let cwd;
-const run = (args, env = {}) => spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+const plain = (args, env = {}) => spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+const run = (args, env) => { logFirst(BIN, cwd, args); return plain(args, env); };
 const ok = (args, env) => { const r = run(args, env); assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout; };
 const file = () => readFile(join(cwd, 'trialfuse.json'), 'utf8');
 const refused = async (args, message) => {
@@ -45,6 +47,37 @@ describe('a result is recorded only when it can count', () => {
     assert.match(ok(['log', '3h']), /Budget exceeded: hours budget exceeded \(5\/2\)/);
     await refused([...score(90), ...VALID], /PARK is final/);
     check('PARK');
+  });
+  it('refuses any result while no time is logged, in v1 and v2', async () => {
+    const all = [score(90), ['result', 'fail', '--note', 'n']];
+    for (const [init, results] of [[[...V1, '--max-hours', '2'], all],
+      [V2, [[...score(90), ...VALID], ['result', 'fail', '--note', 'n', ...VALID], ['result', 'invalid', '--note', 'n', ...VALID.slice(2)]]]]) {
+      ok(init); if (init === V2) { ok(CAL); }
+      const before = await file();
+      for (const args of results) {
+        const r = plain(args);
+        assert.equal(r.status, 4, r.stdout);
+        assert.match(r.stderr, /No time is logged yet.*Nothing was recorded/);
+      }
+      assert.equal(await file(), before);
+      ok(['log', '3h']); // the order can no longer hide an over-budget win
+      assert.equal(plain(results[0]).status, 4);
+      check(init === V2 ? 'PARK' : 'DROP');
+      await rm(join(cwd, 'trialfuse.json'));
+    }
+    ok([...V2.slice(0, 1), ...set(V2, '--max-usd', '1').slice(1)]); ok(CAL);
+    ok(['log', '0m', '--usd', '0.5']);
+    assert.match(plain([...score(90), ...VALID]).stderr, /No time is logged yet/, 'money alone is not time');
+    ok(['log', '1m']);
+    assert.match(ok([...score(90), ...VALID]), /^Decision: KEEP \(final\)\. Spend counted: 1m hours, \$0\.5\.$/m);
+  });
+  it('never blocks an independent hard stop, which has no way to log time', async () => {
+    ok(V2); ok(['calibrate', '--status', 'fail', '--note', 'n']);
+    await writeFile(join(cwd, 'harm.txt'), 'proof');
+    assert.equal(plain(['log', '1m']).status, 4);
+    const r = plain(['result', 'fail', '--note', 'n', ...VALID, '--evidence', 'harm.txt']);
+    assert.equal(r.status, 0, r.stderr);
+    check('DROP');
   });
   it('asks for the unit when a bare number breaks the limit', async () => {
     ok(V2);
@@ -93,7 +126,7 @@ describe('a contract stays readable', () => {
     // Of these two places one is always a calendar day ahead of the other.
     const west = zone(-12);
     const local = new Date(Date.now() - 12 * 3_600_000).toISOString().slice(0, 10);
-    ok([...V1, '--deadline', local], west); ok(score(90), west); ok(['check'], west);
+    ok([...V1, '--deadline', local], west); ok(['log', '1m'], west); ok(score(90), west); ok(['check'], west);
     for (const place of [zone(14), { TZ: 'UTC' }, west]) assert.match(ok(['check'], place), /^KEEP$/m);
   });
   it('an edited v1 decision is still refused', async () => {

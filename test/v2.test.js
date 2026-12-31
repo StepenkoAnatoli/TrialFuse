@@ -8,6 +8,7 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate, budgetOverrun } from '../src/verdict.js';
 import { hashContract } from '../src/store.js';
+import { logFirst } from './log-first.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Does this improve useful work?',
@@ -29,6 +30,7 @@ const set = (args, flag, value) => args.includes(flag) ? args.map((x, i) => args
 const mid = set(WIN, '--with-it', '78');
 const negative = set(set(WIN, '--with-it', '73'), '--with-it-time', '20');
 function run(cwd, args) {
+  logFirst(BIN, cwd, args);
   return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
 }
 function ok(cwd, args) {
@@ -43,6 +45,7 @@ function verdict(cwd, name, code) {
   return r;
 }
 function refused(cwd, args) {
+  logFirst(BIN, cwd, args);
   const before = readFileSync(join(cwd, 'trialfuse.json'), 'utf8');
   const r = run(cwd, args);
   assert.equal(r.status, 4, r.stdout + r.stderr);
@@ -121,7 +124,7 @@ describe('validity-first v2 CLI', () => {
 
   it('dates a score after the required evidence was checked across UTC midnight', async () => {
     ok(cwd, set(INIT, '--deadline', '2098-12-31'));
-    ok(cwd, CAL);
+    ok(cwd, CAL); ok(cwd, ['log', '1m']);
     await writeFile(join(cwd, 'proof'), 'result');
     // Advance the clock on first opening the proof, leaving real I/O intact.
     await writeFile(join(cwd, 'clock.cjs'), `

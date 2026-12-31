@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { logFirst } from './log-first.js';
 
 const BIN=join(dirname(fileURLToPath(import.meta.url)),'..','bin','trialfuse.js');
 const INIT=['init','--version','2','--project','accounting','--scope','local','--question','Q','--proof','P','--test','T','--baseline-method','B','--metric','points','--direction','higher','--min-score','0','--max-score','100','--min-gain','15','--too-small','5','--drop-mode','gain','--max-overhead','2','--require-cost','no','--require-evidence','yes','--aggregation','one pair','--validity-checks','control','--opportunity','one','--min-exposure','1','--max-hours','2m','--max-usd','0.10','--max-extend-hours','0','--max-extend-usd','0','--max-extend-days','0','--follow-up','none','--drop-if','harm','--reopen-when','new','--next-investment','review'];
@@ -14,7 +15,7 @@ const strip=(args,flags)=>args.filter((x,i)=>!flags.includes(x)&&!flags.includes
 const v1=strip(INIT,['--version','--scope','--baseline-method','--drop-mode','--require-evidence','--validity-checks','--opportunity','--min-exposure','--follow-up','--reopen-when','--next-investment']);
 const v1mid=strip(set(WIN,'--with-it','60'),['--validity','--validity-reason','--assigned','--completed','--evidence']);
 let cwd;
-const run=(args,d=cwd)=>spawnSync(process.execPath,[BIN,...args],{cwd:d,encoding:'utf8'});
+const run=(args,d=cwd)=>{logFirst(BIN,d,args);return spawnSync(process.execPath,[BIN,...args],{cwd:d,encoding:'utf8'});};
 const ok=(args,d=cwd)=>{const r=run(args,d);assert.equal(r.status,0,r.stdout+r.stderr);return r;};
 const raw=(d=cwd)=>readFile(join(d,'trialfuse.json'),'utf8');
 const receipt=(d=cwd)=>JSON.parse(ok(['receipt'],d).stdout);

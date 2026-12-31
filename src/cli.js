@@ -39,7 +39,7 @@ const HELP = `trialfuse — decide early whether to keep or drop a project
 Usage:
   trialfuse init [flags]
   trialfuse log <hours> [--usd N] [--note TEXT]   (hours: 0.5, 7m or 1h30m)
-  trialfuse result --baseline N --with-it N --baseline-time N --with-it-time N --used yes|no --note TEXT [options]
+  trialfuse result --baseline N --with-it N --baseline-time N --with-it-time N --used yes|no --note TEXT [options]   (log the time first)
   trialfuse result fail --note TEXT
   trialfuse check
   trialfuse calibrate --status pass|fail --note TEXT [--evidence FILE] (v2)
@@ -569,6 +569,11 @@ async function cmdResult(rest, flags, io) {
 
     const spent = totals(state.spend);
     assertStorableAggregate(spent, 'Total spend');
+    // A decisive result closes the contract, and time logged after it is refused.
+    // An independent hard stop can only DROP, and log is not open to it.
+    if (spent.minutes === 0 && !independentStop) {
+      throw new Error('No time is logged yet. Log the time this trial took first, for example: trialfuse log 20m. Nothing was recorded.');
+    }
     const entry = {
       at: new Date().toISOString(),
       outcome,

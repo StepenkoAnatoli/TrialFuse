@@ -44,9 +44,9 @@ Not one of 99 saved contracts from these three rounds changed its verdict, reaso
 
 ## Weaknesses left for the owner
 
-These need a decision on the rules, so nothing was changed.
+These need a decision on the rules. The first has been decided; nothing else was changed.
 
-1. **Time logged after a winning result is refused,** so an over-budget KEEP can stand at "0% of hours". The order of two commands decides. `result` now shows the time it counted, but doesn't stop. *Proposal: refuse a result while no time is logged, and accept late time as a visible correction that doesn't change the verdict.*
+1. **Time logged after a winning result is refused,** so an over-budget KEEP could stand at "0% of hours". *Decided by the owner since: a result is refused until time is logged.* What remains is incomplete time, such as a second trial recorded without its own; `result` shows the time it counted.
 2. **A mistyped score is final.** *Proposal: `result --dry-run`.*
 3. **A negative result can be entered as `invalid`** for a second chance, and a question can be reopened with lower bars until it wins. *Proposal: show what the numbers would have meant, and carry the whole chain's spend and count.*
 4. **Two people on one contract in git.** One logs while the other scores; git merges cleanly and the file is refused afterwards. An older commit turns a DROP back into an open contract. *Advice now in the README; the tool can't prevent the second.*

@@ -5,13 +5,14 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { logFirst } from './log-first.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init','--version','2','--project','field-round2','--scope','local validation','--question','Q','--proof','P','--test','T','--baseline-method','B','--metric','points','--direction','higher','--min-score','0','--max-score','100','--min-gain','15','--too-small','5','--drop-mode','gain','--max-overhead','2','--require-cost','no','--require-evidence','yes','--aggregation','one pair','--validity-checks','control','--opportunity','one','--min-exposure','1','--max-hours','2h','--max-usd','0','--max-extend-hours','0','--max-extend-usd','0','--max-extend-days','0','--follow-up','none','--drop-if','harm','--reopen-when','new','--next-investment','review'];
 const SCORE = ['result','--baseline','50','--with-it','80','--baseline-time','10','--with-it-time','10','--used','yes','--validity','valid','--validity-reason','control agreed','--assigned','1','--completed','1','--evidence','proof.txt','--note','pair'];
 const set = (args, flag, value) => args.map((x,i) => args[i-1] === flag ? value : x);
 let cwd;
-const run = (args, opts={}) => spawnSync(process.execPath, [BIN,...args], {cwd,encoding:'utf8',maxBuffer:4*1024*1024,...opts});
+const run = (args, opts={}) => { logFirst(BIN,cwd,args); return spawnSync(process.execPath, [BIN,...args], {cwd,encoding:'utf8',maxBuffer:4*1024*1024,...opts}); };
 const ok = args => { const r=run(args); assert.equal(r.status,0,r.stdout+r.stderr);return r; };
 const state = async () => JSON.parse(await readFile(join(cwd,'trialfuse.json'),'utf8'));
 async function calibration(){ await writeFile(join(cwd,'proof.txt'),'proof'); ok(['calibrate','--status','pass','--note','control','--evidence','proof.txt']); }
@@ -35,7 +36,7 @@ describe('0.2.1 field round robustness', () => {
   it('does not silently round a score into a winning gain or accept an unrepresentable threshold',async()=>{
     const init=set(set(set(INIT,'--max-score','8590000010'),'--min-gain','0.000002'),'--too-small','0');
     assert.equal(run(set(init,'--max-score','8590000000.000001')).status,4);
-    ok(init); await calibration();
+    ok(init); await calibration(); ok(['log','1m']);
     const before=await readFile(join(cwd,'trialfuse.json'),'utf8');
     const bad=run(set(set(SCORE,'--baseline','8590000000'),'--with-it','8590000000.000001'));
     assert.equal(bad.status,4,bad.stdout+bad.stderr); assert.match(bad.stderr,/cannot be stored exactly/);
@@ -46,7 +47,7 @@ describe('0.2.1 field round robustness', () => {
 
   it('refuses non-roundtrippable cents and time before changing state',async()=>{
     assert.equal(run(set(INIT,'--max-usd','85900000000000.01')).status,4);
-    ok(INIT);await calibration();
+    ok(INIT);await calibration();ok(['log','1m']);
     const before=await readFile(join(cwd,'trialfuse.json'),'utf8');
     for(const args of [ ['log','1m','--usd','85900000000000.01'],set(SCORE,'--baseline-time','8590000000.000001') ]){
       const r=run(args);assert.equal(r.status,4,r.stdout+r.stderr);assert.match(r.stderr,/cannot be stored exactly/);
