@@ -25,7 +25,7 @@ So a single score near a bar is close to a coin toss, and a frozen contract make
 
 ## Faults found and fixed
 
-Each was reproduced by commands on 0.2.1 and has a test that fails there. Pull requests 9, 10 and 11 found some of the same faults on the same night, independently: the over-budget win at the exact limit, the lock of another user, evidence that is a folder or the contract, part-days, and the cut receipt. This branch builds on 11 and keeps its versions of those.
+Each was reproduced by commands on 0.2.1 and has a test that fails there. Pull requests 9, 10 and 11 found some of the same faults on the same night, independently: the over-budget win at the exact limit, the lock of another user, evidence that is a folder or the contract, part-days, and the cut receipt. This branch contains all three and keeps their versions of those.
 
 | What happened | Now |
 |---|---|

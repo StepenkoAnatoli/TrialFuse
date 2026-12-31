@@ -175,7 +175,22 @@ export function parseHourMinutes(value, label) {
   const text = String(value).trim();
   const parts = /^(?:(0|[1-9]\d*)h)?(?:(0|[1-9]\d*)m)?$/.exec(text);
   if (text && parts) return storableMinutes(Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0), label);
-  return storableMinutes(decimalHourMinutes(text, label), label);
+  return storableMinutes(exactDecimalHourMinutes(text, label), label);
+}
+
+function exactDecimalHourMinutes(text, label) {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
+    throw new Error(`${label} must be a non-negative decimal, or minutes such as 7m or 1h30m.`);
+  }
+  const [whole, frac = ''] = text.split('.');
+  const denominator = 10n ** BigInt(frac.length);
+  const numerator = (BigInt(whole) * denominator + BigInt(frac || '0')) * 60n;
+  if (numerator % denominator !== 0n) {
+    throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise. Write minutes as 7m or 1h30m.`);
+  }
+  const minutes = numerator / denominator;
+  if (minutes > BigInt(MAX_EXACT_MINUTES)) throw new Error(`${label} is too large to store exactly.`);
+  return Number(minutes);
 }
 
 function decimalHourMinutes(text, label) {
