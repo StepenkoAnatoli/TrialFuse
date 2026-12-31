@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -19,8 +19,11 @@ function asyncRun(args, {env=process.env, delay=0}={}) {
   return new Promise((resolve,reject)=>{
     const child=spawn(process.execPath,args,{cwd,env,stdio:['ignore','pipe','pipe']});
     let out='',err=''; child.stderr.on('data',d=>err+=d);
-    const startRead=()=>child.stdout.on('data',d=>out+=d);
-    if(delay) setTimeout(startRead,delay); else startRead();
+    // Attach the listener immediately: on Windows child exit may resume stdio
+    // before a delayed listener is installed, discarding otherwise valid output.
+    if(delay) child.stdout.pause();
+    child.stdout.on('data',d=>out+=d);
+    if(delay) setTimeout(()=>child.stdout.resume(),delay);
     child.on('error',reject); child.on('close',status=>resolve({status,out,err}));
   });
 }
@@ -101,7 +104,7 @@ describe('0.2.1 field round robustness', () => {
     const scheduler=join(cwd,'scheduler.mjs');
     await writeFile(scheduler, SCHEDULER);
     await writeFile(join(cwd,'trialfuse.json.lock'),JSON.stringify({pid:2147483647,at:0,token:'dead'}));
-    const results=await Promise.all(['a','b'].map(role=>asyncRun(['--import',scheduler,BIN,'log','1m','--note',role],{env:{...process.env,TF_ROLE:role}})));
+    const results=await Promise.all(['a','b'].map(role=>asyncRun(['--import',pathToFileURL(scheduler).href,BIN,'log','1m','--note',role],{env:{...process.env,TF_ROLE:role}})));
     for(const r of results) assert.equal(r.status,0,r.out+r.err);
     assert.deepEqual((await state()).spend.map(x=>x.note).sort(),['a','b']);
     assert.equal(JSON.parse(ok(['receipt']).stdout).spent.minutes,2);
