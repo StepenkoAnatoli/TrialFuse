@@ -1,0 +1,107 @@
+▶ folders without hard links
+  ✖ retries a transient Windows EPERM only on exclusive lock creation (262.471162ms)
+  ✖ never retries a command that reports EEXIST after acquiring the lock (33.857901ms)
+✖ folders without hard links (299.000422ms)
+ℹ tests 2
+ℹ suites 1
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 483.00511
+
+✖ failing tests:
+
+test at test/real-use.test.js:146:3
+✖ retries a transient Windows EPERM only on exclusive lock creation (262.471162ms)
+  AssertionError [ERR_ASSERTION]: lock deletion pending
+
+
+  4 !== 0
+
+      at TestContext.<anonymous> (file://$INITIAL/test/real-use.test.js:162:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Promise.all (index 2)
+      at async Suite.run (node:internal/test_runner/test:1935:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 4,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/real-use.test.js:166:3
+✖ never retries a command that reports EEXIST after acquiring the lock (33.857901ms)
+  AssertionError [ERR_ASSERTION]: Missing expected rejection (Error).
+      at async TestContext.<anonymous> (file://$INITIAL/test/real-use.test.js:169:5)
+      at async Test.run (node:internal/test_runner/test:1439:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: Error: command failed
+        at TestContext.<anonymous> (file://$INITIAL/test/real-use.test.js:168:33)
+        at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+        at Test.run (node:internal/test_runner/test:1432:25)
+        at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7),
+    operator: 'rejects',
+    diff: 'simple'
+  }
+▶ validity-first v2 CLI
+  ✖ accounts for separate bills before completed proof at the time limit (689.889245ms)
+  ✖ also rejects fractional extension limits before writing legacy contracts (129.248652ms)
+✖ validity-first v2 CLI (821.758451ms)
+ℹ tests 2
+ℹ suites 1
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 996.735459
+
+✖ failing tests:
+
+test at test/v2.test.js:174:3
+✖ accounts for separate bills before completed proof at the time limit (689.889245ms)
+  AssertionError [ERR_ASSERTION]: Hours must be greater than 0.
+
+
+  4 !== 0
+
+      at ok (file://$INITIAL/test/v2.test.js:35:10)
+      at TestContext.<anonymous> (file://$INITIAL/test/v2.test.js:179:5)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Promise.all (index 11)
+      at async Suite.run (node:internal/test_runner/test:1935:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 4,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/v2.test.js:186:3
+✖ also rejects fractional extension limits before writing legacy contracts (129.248652ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  0 !== 4
+
+      at TestContext.<anonymous> (file://$INITIAL/test/v2.test.js:188:12)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:1004:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

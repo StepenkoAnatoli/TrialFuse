@@ -171,6 +171,24 @@ describe('validity-first v2 CLI', () => {
     assert.equal((await state(cwd)).contract.parent.project, 'Selected');
   });
 
+  it('accounts for separate bills before completed proof at the time limit', async () => {
+    ok(cwd, INIT);
+    ok(cwd, CAL);
+    ok(cwd, ['log', '2h']);
+    assert.equal(run(cwd, ['log', '0m', '--usd', '0']).status, 4);
+    ok(cwd, ['log', '0m', '--usd', '1.01']);
+    const r = JSON.parse(ok(cwd, ['receipt']).stdout);
+    assert.deepEqual([r.spent.minutes, r.spent.cents], [120, 101]);
+    assert.equal(run(cwd, WIN).status, 4);
+    verdict(cwd, 'PARK', 5);
+  });
+
+  it('also rejects fractional extension limits before writing legacy contracts', () => {
+    const legacy = ['init', ...INIT.slice(3, INIT.indexOf('--scope'))];
+    assert.equal(run(cwd, set(legacy, '--max-extend-days', '0.5')).status, 4);
+    ok(cwd, set(legacy, '--max-extend-days', '1.00'));
+  });
+
   it('valid timely win is terminal, evidence receipt and next cap preserved', async () => {
     ok(cwd, INIT); verdict(cwd, 'TESTING', 2);
     ok(cwd, CAL); ok(cwd, WIN); verdict(cwd, 'KEEP', 0);

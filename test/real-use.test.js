@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { main } from '../src/cli.js';
-import { formatMinutes, fromMinutes, minutesFromStored, parseHourMinutes } from '../src/store.js';
+import { formatMinutes, fromMinutes, minutesFromStored, parseHourMinutes, withLock } from '../src/store.js';
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
 const INIT = ['init', '--version', '2', '--project', 'Demo', '--question', 'Q?', '--proof', 'P', '--test', 'T',
@@ -141,6 +141,36 @@ require('node:module').syncBuiltinESMExports();\n`;
     await preload();
     assert.equal((await start(INIT)).status, 0);
     assert.equal((await start(['check'])).status, 2);
+  });
+
+  it('retries a transient Windows EPERM only on exclusive lock creation', async () => {
+    ok(INIT);
+    const busy = `${NO_LINKS}
+Object.defineProperty(process, 'platform', {value: 'win32'});
+const open = fs.promises.open;
+let busy = true;
+fs.promises.open = async (file, flags, ...rest) => {
+  if (busy && flags === 'wx' && String(file).endsWith('trialfuse.json.lock')) {
+    busy = false;
+    throw Object.assign(new Error('lock deletion pending'), { code: 'EPERM' });
+  }
+  return open(file, flags, ...rest);
+};
+require('node:module').syncBuiltinESMExports();`;
+    await writeFile(join(cwd, 'no-links.cjs'), busy);
+    const result = await start(['log', '1m']);
+    assert.equal(result.status, 0, result.err);
+    assert.equal((await state()).spend.length, 1);
+  });
+
+  it('never retries a command that reports EEXIST after acquiring the lock', async () => {
+    let calls = 0;
+    const error = Object.assign(new Error('command failed'), { code: 'EEXIST' });
+    await assert.rejects(withLock(cwd, async () => {
+      if (++calls === 1) throw error;
+    }), error);
+    assert.equal(calls, 1);
+    assert.deepEqual(await readdir(cwd), []);
   });
 
   it('still lets one command write at a time', async () => {

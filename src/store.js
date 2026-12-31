@@ -297,7 +297,18 @@ async function publishExclusive(path, body, fallback) {
 // Without hard links, the lock itself is an exclusive create: one winner, but a
 // crash before the write leaves an empty lock.
 async function createExclusive(path, body) {
-  const handle = await open(path, 'wx');
+  // On Windows, a recently unlinked lock can briefly reject exclusive
+  // creation with EPERM. Retry only this open, never a write or the command.
+  let handle;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      handle = await open(path, 'wx');
+      break;
+    } catch (err) {
+      if (process.platform !== 'win32' || err.code !== 'EPERM' || attempt >= 3) throw err;
+      await new Promise(resolveWait => setTimeout(resolveWait, 20));
+    }
+  }
   try {
     await handle.writeFile(body);
     await handle.sync();
@@ -348,14 +359,7 @@ export async function withLock(cwd, fn, stderr = process.stderr) {
     try {
       const body = `${JSON.stringify(meta)}\n`;
       await publishExclusive(path, body, () => createExclusive(path, body));
-      try {
-        return await fn();
-      } finally {
-        const held = await readLock(path);
-        if (held.ok && held.lock.pid === process.pid && held.lock.token === token) {
-          await unlink(path).catch(() => {});
-        }
-      }
+      break;
     } catch (err) {
       if (err?.code !== 'EEXIST') throw err;
       if (await recoverDeadLock(path, stderr)) continue;
@@ -363,6 +367,16 @@ export async function withLock(cwd, fn, stderr = process.stderr) {
         throw new Error(`Could not lock ${FILE_NAME}. If all TrialFuse processes are stopped, inspect any leftover ${LOCK_NAME} or ${LOCK_NAME}.recover before removing it manually.`);
       }
       await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    }
+  }
+
+  // Errors from a command are never a reason to acquire the lock again.
+  try {
+    return await fn();
+  } finally {
+    const held = await readLock(path);
+    if (held.ok && held.lock.pid === process.pid && held.lock.token === token) {
+      await unlink(path).catch(() => {});
     }
   }
 }
@@ -661,18 +675,25 @@ export async function createState(state, cwd = process.cwd()) {
   return path;
 }
 
-// Check new sums before publishing a log or extension. Individually
-// representable addends do not guarantee a representable receipt.
-export function assertBudgetSums(state) {
-  const spent = totals(state.spend);
-  const { contract: c, extension: ext } = state;
-  const minutes = minutesFromStored(c.maxHours ?? 0, 'hours') + minutesFromStored(ext?.hours ?? 0, 'hours');
-  const cents = centsFromStored(c.maxUsd, 'USD') + centsFromStored(ext?.usd ?? 0, 'USD');
-  for (const [label, m, amount] of [['Total spend', spent.minutes, spent.cents], ['Budget', minutes, cents]]) {
-    storableMinutes(m, label);
-    if (!Number.isSafeInteger(amount)) throw new Error(`${label} is outside the exact cents range.`);
-    assertStorableDecimal(amount, 2, label);
+// Individual amounts can be exact while their sum cannot be represented by the
+// existing JSON Number. Check newly recorded aggregates before saving; don't
+// reinterpret historical records that already contain canonical numbers.
+export function assertStorableAggregate({ minutes, cents }, label) {
+  if (!Number.isSafeInteger(minutes) || minutes > MAX_EXACT_MINUTES ||
+      Math.round(fromMinutes(minutes) * 60) !== minutes) {
+    throw new Error(`${label} hours cannot be stored exactly.`);
   }
+  if (!Number.isSafeInteger(cents)) throw new Error(`${label} USD is outside the exact range.`);
+  assertStorableDecimal(cents, 2, `${label} USD`);
+}
+
+export function assertStorableBudget(state) {
+  const c = state.contract;
+  const e = state.extension ?? {};
+  assertStorableAggregate({
+    minutes: minutesFromStored(c.maxHours ?? 0, 'hours') + minutesFromStored(e.hours ?? 0, 'hours'),
+    cents: centsFromStored(c.maxUsd, 'usd') + centsFromStored(e.usd ?? 0, 'usd'),
+  }, 'Combined budget');
 }
 
 export function effectiveBudget(state) {

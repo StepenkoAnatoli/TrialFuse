@@ -38,7 +38,7 @@ The question was whether reference agreement changed across the two inputs. Agre
 
 ## Planned fault probes, separate from the field results
 
-Line references below use the pinned head. The [CLI regressions](../../test/v2.test.js) are executable reproductions. [All eleven new tests failed](faults/regressions-before.txt) on that head (checkout path normalized). On the proposed change all 126 tests passed on Linux with both Node 20.0.0 and 24.24.0. The offline installed-package smoke test passed on 24.24.0. No stored decision or schema changed.
+Line references below use the pinned head. The [CLI regressions](../../test/v2.test.js) are executable reproductions. [All eleven new tests failed](faults/regressions-before.txt) on that head (checkout path normalized). The initial fix passed 126 tests locally on Node 20.0.0 and 24.24.0. Four more regressions cover the CI and accounting findings below. The offline installed-package smoke test passed on 24.24.0. No stored decision or schema changed.
 
 | Priority | Trigger and observed failure | Change |
 |---|---|---|
@@ -47,6 +47,14 @@ Line references below use the pinned head. The [CLI regressions](../../test/v2.t
 | P2 | src/cli.js 874 accepts the active state or temporary lock as evidence. A hard stop can DROP using the lock that the command itself deletes. | Refuse those paths including resolved aliases before consuming the attempt. |
 | P2 | src/cli.js 822 and 470 round 19.9999999999999999 completions to 20 and 0.99999999999999999 days to one. src/store.js 186 accepts 0.19999999999999998 hours as 12 minutes. | Validate fractional digits before conversion can hide them. Preserve integral forms with trailing zeros. |
 | P2, extreme values | src/store.js 664 and 737 combine separately valid amounts. Adding one cent to 70368744177664 dollars can authorize two cents of headroom or leave spend impossible to save in a trial. Adding one minute to a 2^50 minute limit persists an unreadable extension. | Check aggregate representability before committing the log or extension. Refuse without changing the prior state. |
+
+### Additional faults during validation
+
+- **P2, observed in CI.** The [Windows Node 20 fallback-lock test](https://github.com/StepenkoAnatoli/TrialFuse/actions/runs/52887166551/job/163730074866) failed with EPERM opening the exclusive lock while six writers competed without hard links. The exact OS scheduling was not captured. A controlled one-shot EPERM reproduced the failure. Retry only that Windows lock open, up to three times with 20 ms waits. Never infer that a holder is dead from EPERM.
+- **P2, injected.** At src/store.js 342 the retry handler also enclosed the command. A callback throwing EEXIST on its first call ran twice and returned success. The lock now surrounds one invocation, and callback errors propagate. No duplicate field write was observed.
+- **P2, cross-check with [PR #10](https://github.com/StepenkoAnatoli/TrialFuse/pull/10) at 2c22eea.** Its 50 issue numbers have zero overlap with these. We reproduced its separate-expense refusal at an exact time cap and fractional-day acceptance in legacy init. Reused its accounting, aggregate checks and whole-day validation here so both branches use the same fixes. Record an already incurred charge before finalizing. A two-hour trial with a $1 limit now accepts a separate $1.01 bill, blocks the apparent win and parks. In an isolated checkout of this candidate all six PR #10 accounting tests passed. No higher-numbered trials were rerun or included.
+
+The [four additional regression failures](faults/additional-before.txt) were captured on the first candidate before these changes. None count as natural findings from the 50.
 
 [Linux crash harness](faults/crash.py) and [before](faults/base.jsonl) / [after](faults/proposed.jsonl) results. We sent SIGKILL immediately before or after the state rename and raced 12 real log writers against each dead lock. All 48 successful writes survived exactly once. The interrupted entry was absent before rename and present after it. A lost acknowledgment can still lead to a duplicate if a person retries blindly. Inspect state first. These tests cover one machine, process termination and a local filesystem. They cannot establish power-loss durability, distributed locking, or safety against arbitrary concurrent file replacement.
 
