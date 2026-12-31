@@ -16,8 +16,9 @@ environment or version was identified before running.
 
 Use a binary rubric for this narrow question:
 
-- **0:** the missing evidence is still absent, the behavior is documented or fixed,
-  or the new work merely repeats what the issue already establishes.
+- **0:** the missing evidence is still absent, or the new work merely repeats what
+  the issue or another open issue already establishes. (That a behavior is documented
+  or already fixed is news if the issue doesn't say so.)
 - **1:** the predeclared missing evidence is established on the pinned release,
   with the expected passing control, two agreeing reproductions and an explicit
   comparison against the issue's existing evidence. It is useful to a maintainer
@@ -54,7 +55,7 @@ trialfuse init --version 2 \
   --test "Reduce input, run a passing control, repeat the failing case twice" \
   --baseline-method "ISSUE_URL and COMMENT_SNAPSHOT (checked DATE); existing evidence lacks minimal reproducer" \
   --metric "material evidence" --direction higher --min-score 0 --max-score 1 \
-  --min-gain 1 --too-small 0 --drop-mode gain --max-overhead 4 \
+  --min-gain 1 --too-small 0 --drop-mode gain --max-overhead 1000 \
   --max-trial-time 300 --require-cost no --require-evidence yes \
   --aggregation "0=no material new reproducer; 1=new useful missing reproducer with passing control and two repeats; baseline review vs investigation elapsed seconds" \
   --validity-checks "Exact RELEASE_SHA, CONTROL_EXPECTATION, two agreeing repeats, documented expected behavior, independent novelty review" \
@@ -66,11 +67,25 @@ trialfuse init --version 2 \
   --next-investment "Owner reviews one proposed contribution; no automatic posting"
 ```
 
-The overhead and absolute guardrails are illustrative; choose meaningful bounds
-before the test. Record actual baseline review and investigation times in the same
+The absolute time guardrail is illustrative; choose a meaningful bound before the
+test. The ratio is deliberately out of the way: with `--max-overhead 4`, a proven
+finding was parked because its issue took only 14 seconds to read. A yes/no score
+with `--drop-mode gain` leaves the time to `--max-trial-time`. Record actual baseline review and investigation times in the same
 unit, including failed attempts. Log actual total time spent (including setup,
 review and controls) rather than just subprocess time. Round once to the CLI's
 supported minute resolution and retain measured seconds separately.
+
+## Score it so that the score holds
+
+In the [third field trial](field-trial-blood-second-fifty.md) two scorers with the same
+scale and evidence disagreed on five of ten decisions. Before the test, freeze in
+`--aggregation` who scores and which score counts, for example: "two scorers who don't
+see the bars; both must give 1, otherwise 0". Then:
+
+- Give the scorers the finding and its raw output, not the bars or the finder's opinion.
+- Let them first score one finding known to be good and one known to be empty. If either
+  lands on the wrong side, that is `calibrate --status fail`.
+- Keep every score in the evidence file, also the one that didn't count.
 
 ## Retain evidence and record the outcome
 

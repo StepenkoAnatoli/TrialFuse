@@ -650,8 +650,9 @@ async function writeSynced(path, body, flag = 'w') {
   }
 }
 
+// Never write a contract that loadState would refuse.
 export async function saveState(state, cwd = process.cwd()) {
-  if (state.version === 2) validateState(state);
+  validateState(state);
   const path = filePath(cwd);
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   const body = `${JSON.stringify(state, null, 2)}\n`;
@@ -661,7 +662,7 @@ export async function saveState(state, cwd = process.cwd()) {
 }
 
 export async function createState(state, cwd = process.cwd()) {
-  if (state.version === 2) validateState(state);
+  validateState(state);
   const path = filePath(cwd);
   const body = `${JSON.stringify(state, null, 2)}\n`;
   // The caller holds the lock, so checking and then renaming is safe here, and a

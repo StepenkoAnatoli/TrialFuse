@@ -487,7 +487,7 @@ describe('trialfuse', () => {
 
   it('DROP when the hours budget is exceeded without proof', () => {
     assert.equal(run(cwd, INIT).status, 0);
-    assert.equal(run(cwd, ['log', '17', '--note', 'spent past the hours']).status, 0);
+    assert.equal(run(cwd, ['log', '17h', '--note', 'spent past the hours']).status, 0);
     const result = run(cwd, ['check']);
     assert.equal(result.status, 1);
     assert.match(result.stdout, /Forced drop/);

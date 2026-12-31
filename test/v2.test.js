@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -40,6 +41,13 @@ function verdict(cwd, name, code) {
   assert.equal(r.status, code, r.stdout + r.stderr);
   assert.match(r.stdout, new RegExp('^' + name + '$', 'm'));
   return r;
+}
+function refused(cwd, args) {
+  const before = readFileSync(join(cwd, 'trialfuse.json'), 'utf8');
+  const r = run(cwd, args);
+  assert.equal(r.status, 4, r.stdout + r.stderr);
+  assert.equal(readFileSync(join(cwd, 'trialfuse.json'), 'utf8'), before);
+  return r.stderr;
 }
 async function state(cwd) { return JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8')); }
 
@@ -96,11 +104,8 @@ describe('validity-first v2 CLI', () => {
     ok(cwd, INIT);
     ok(cwd, [...CAL, '--evidence', ' proof']);
     await writeFile(join(cwd, ' proof'), 'changed');
-    ok(cwd, WIN);
-    const r = JSON.parse(ok(cwd, ['receipt']).stdout);
-    assert.equal(r.action, 'INCONCLUSIVE', r.reason);
-    assert.equal(r.calibrations[0].evidence.path, ' proof');
-    assert.equal(r.trial.validity, 'INVALID');
+    assert.match(refused(cwd, WIN), /Evidence file changed:  proof\./);
+    assert.equal((await state(cwd)).calibrations[0].evidence.path, ' proof');
   });
 
   it('refuses evidence that the command itself will replace or unlink', async () => {
@@ -225,8 +230,7 @@ describe('validity-first v2 CLI', () => {
     await writeFile(join(cwd, 'cal.txt'), 'controls');
     ok(cwd, set(set(INIT, '--require-evidence', 'yes'), '--follow-up', 'none'));
     ok(cwd, [...CAL, '--evidence', 'cal.txt']);
-    ok(cwd, WIN);
-    assert.match(verdict(cwd, 'PARK', 5).stdout, /evidence was not verified/);
+    assert.match(refused(cwd, WIN), /requires evidence.*Nothing was recorded/);
   });
   it('non-use invalidates efficacy but verified hard stop can DROP without calibration', async () => {
     ok(cwd, INIT); ok(cwd, CAL); ok(cwd, set(WIN, '--used', 'no'));
@@ -240,9 +244,8 @@ describe('validity-first v2 CLI', () => {
   });
   it('hard stop without evidence is not a verified negative', () => {
     ok(cwd, set(INIT, '--follow-up', 'none'));
-    ok(cwd, ['result', 'fail', '--validity', 'valid', '--validity-reason', 'claim only',
-      '--assigned', '20', '--completed', '20', '--note', 'not proved']);
-    verdict(cwd, 'PARK', 5);
+    assert.match(refused(cwd, ['result', 'fail', '--validity', 'valid', '--validity-reason', 'claim only',
+      '--assigned', '20', '--completed', '20', '--note', 'not proved']), /hard stop requires evidence/);
   });
   it('overspend ends investment with PARK; late win and extension refused', () => {
     ok(cwd, INIT); ok(cwd, ['log', '1', '--usd', '2']);
@@ -289,8 +292,8 @@ describe('validity-first v2 CLI', () => {
     ok(next, negative); verdict(next, 'DROP', 1);
   });
   it('no first calibration never authorizes a large apparent win', () => {
-    ok(cwd, set(INIT, '--follow-up', 'none')); ok(cwd, WIN);
-    assert.match(verdict(cwd, 'PARK', 5).stdout, /No verified calibration/);
+    ok(cwd, set(INIT, '--follow-up', 'none'));
+    assert.match(refused(cwd, WIN), /no calibration/);
   });
   it('historical terminal decision survives evidence loss; audit is visible', async () => {
     await writeFile(join(cwd, 'evidence.txt'), 'controls and result');
@@ -304,12 +307,14 @@ describe('validity-first v2 CLI', () => {
     assert.deepEqual((await state(cwd)).decision, old);
     assert.match(verdict(cwd, 'KEEP', 0).stdout, /Suspend reliance/);
   });
-  it('modified calibration evidence before scoring makes trial invalid', async () => {
+  it('modified calibration evidence refuses the score until the exact file is back', async () => {
     await writeFile(join(cwd, 'cal.txt'), 'controls');
     ok(cwd, set(INIT, '--follow-up', 'none'));
     ok(cwd, [...CAL, '--evidence', 'cal.txt']);
     await writeFile(join(cwd, 'cal.txt'), 'changed');
-    ok(cwd, WIN); assert.match(verdict(cwd, 'PARK', 5).stdout, /No verified calibration/);
+    assert.match(refused(cwd, WIN), /Evidence file changed: cal\.txt.*Nothing was recorded/);
+    await writeFile(join(cwd, 'cal.txt'), 'controls');
+    ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
   });
   it('v2 absolute caps handle zero baseline measurements when frozen', () => {
     const init = [...INIT, '--max-trial-time', '5', '--max-trial-usd', '0.20'];

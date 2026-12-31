@@ -284,7 +284,8 @@ describe('what fifty contracts showed', () => {
 
   it('says at once when a recorded result is INVALID, and why', () => {
     ok(INIT);
-    assert.match(ok(SCORE).stdout, /^Trial: INVALID; No verified calibration for this attempt\. .*attempt is used\.$/m);
+    ok(['calibrate', '--status', 'pass', '--note', 'n']);
+    assert.match(ok(set(SCORE, '--used', 'no')).stdout, /^Trial: INVALID; Tool not used.*attempt is used\.$/m);
     ok(['extend', '--eligible', 'yes', '--reason', 'r']);
     ok(['calibrate', '--status', 'pass', '--note', 'n']);
     assert.doesNotMatch(ok(SCORE).stdout, /INVALID/);

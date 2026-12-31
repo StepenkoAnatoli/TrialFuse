@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { access, realpath } from 'node:fs/promises';
+import { access, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import {
   addDays,
@@ -30,7 +30,7 @@ import {
   totals,
   withLock,
 } from './store.js';
-import { assertDecisionConsistent, budgetOverrun, classifyV2Trial, decisionDisplay, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal } from './verdict.js';
+import { assertDecisionConsistent, budgetOverrun, classifyV2Trial, decisionDisplay, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal, oneLine } from './verdict.js';
 
 export const EXIT_ERROR = 4;
 
@@ -109,7 +109,7 @@ export async function main(argv, io = defaultIo()) {
     io.stderr.write(`Unknown command: ${command}\n\n${HELP}`);
     return EXIT_ERROR;
   } catch (err) {
-    io.stderr.write(`${err.message || err}\n`);
+    io.stderr.write(`${oneLine(err.message || err)}\n`);
     return EXIT_ERROR;
   }
 }
@@ -225,12 +225,12 @@ async function cmdInit(flags, io) {
       if (err.code !== 'ENOENT') throw err;
     }
     await createState(state, io.cwd);
-    io.stdout.write(`Wrote ${FILE_NAME} for ${contract.project}. Criteria frozen as of ${now}.\n`);
+    io.stdout.write(`Wrote ${FILE_NAME} for ${oneLine(contract.project)}. Criteria frozen as of ${now}.\n`);
     io.stdout.write(`SHA-256: ${hash}\n`);
-    io.stdout.write(`Question: ${contract.question}\n`);
-    io.stdout.write(`Proof: ${contract.proof}\n`);
-    io.stdout.write(`Test: ${contract.test}\n`);
-    io.stdout.write(`Drop if: ${contract.dropIf}\n`);
+    io.stdout.write(`Question: ${oneLine(contract.question)}\n`);
+    io.stdout.write(`Proof: ${oneLine(contract.proof)}\n`);
+    io.stdout.write(`Test: ${oneLine(contract.test)}\n`);
+    io.stdout.write(`Drop if: ${oneLine(contract.dropIf)}\n`);
     return 0;
   }, io.stderr);
 }
@@ -384,7 +384,7 @@ const ANSWER_CHECKS = {
   maxUsd: (v) => { parseUsdCents(v, 'Max USD'); },
   maxExtendHours: (v) => { parseHourMinutes(v, 'Max extend hours'); },
   maxExtendUsd: (v) => { parseUsdCents(v, 'Max extend USD'); },
-  maxExtendDays: (v, a) => {
+  maxExtendDays: (v) => {
     parseWholeDays(v, 'Max extend days');
   },
   dropMode: oneOf('Drop mode', ['both', 'gain', 'overhead', 'either'], false),
@@ -473,6 +473,7 @@ function normalizeContract(answers) {
   if (maxExtendHours == null || maxExtendUsd == null || maxExtendDays == null) {
     throw new Error('Freeze the maximum extension hours, USD, and days at init.');
   }
+  if (!Number.isSafeInteger(maxExtendDays)) throw new Error('Max extend days must be an integer.');
 
   return {
     project: requiredText(answers.project, 'Project name'),
@@ -516,19 +517,18 @@ async function cmdLog(rest, flags, io) {
 
   return withLock(io.cwd, async () => {
     const { state } = await loadReady(io);
-    // Accounting for already-incurred spend is allowed before an exact-cap
-    // preview is finalized, just as recording a completed result is. It is
-    // never permission to start more discretionary work.
+    // At an exact cap nothing is decided yet, so time really spent must still be logged.
     await refuseIfTerminal(state, io, { allowAtCap: state.version === 2 });
+    if (state.version === 2 && state.results.length && !state.extension) {
+      throw new Error('No further spending until the frozen follow-up is approved via extend.');
+    }
+    refuseAmbiguousHours(rest[0], minutes, state);
     state.spend.push({
       at: new Date().toISOString(),
       hours,
       usd: usd ?? 0,
       note,
     });
-    if (state.version === 2 && state.results.length && !state.extension) {
-      throw new Error('No further spending until the frozen follow-up is approved via extend.');
-    }
     assertStorableAggregate(totals(state.spend), 'Total spend');
     await saveState(state, io.cwd);
     io.stdout.write(`Logged ${/[hm]/.test(rest[0]) ? rest[0].trim() : `${hours}h`}` + (usd ? ` and $${usd}` : '') + '.\n');
@@ -539,6 +539,16 @@ async function cmdLog(rest, flags, io) {
     }
     return 0;
   });
+}
+
+// "log 30" for half an hour would end the contract for good. A bare whole number
+// that breaks the hour limit has to be written with its unit.
+function refuseAmbiguousHours(text, minutes, state) {
+  const { maxHours } = effectiveBudget(state);
+  if (maxHours == null || !/^\d+$/.test(text.trim())) return;
+  if (totals(state.spend).minutes + minutes <= minutesFromStored(maxHours, 'maxHours')) return;
+  const n = text.trim();
+  throw new Error(`${n} means ${n} hours, which is over the limit of ${formatMinutes(minutesFromStored(maxHours, 'maxHours'))} hours. Write ${n}m for minutes, or ${n}h if you mean hours. Nothing was logged.`);
 }
 
 async function cmdResult(rest, flags, io) {
@@ -570,6 +580,7 @@ async function cmdResult(rest, flags, io) {
 
     if (state.version === 2) {
       await fillV2Trial(entry, state, flags, io);
+      await refuseUnverifiedTrial(entry, state, io);
       // A slow evidence read can cross the inclusive UTC deadline.
       entry.at = new Date().toISOString();
     }
@@ -581,7 +592,7 @@ async function cmdResult(rest, flags, io) {
       await persistDecision(state, io);
       await saveState(state, io.cwd);
       io.stdout.write(`Recorded result: ${outcome}.\n`);
-      warnIfInvalid(state, io);
+      await writeOutcome(state, io);
       return 0;
     }
 
@@ -635,7 +646,7 @@ async function cmdResult(rest, flags, io) {
         throw new Error('--evidence needs a file path.');
       }
       const evidencePath = String(flags.evidence);
-      entry.evidence = { path: evidencePath, sha256: await hashFile(resolve(io.cwd, evidencePath)) };
+      entry.evidence = await evidenceRecord(evidencePath, io);
     }
 
     state.results.push(entry);
@@ -643,14 +654,34 @@ async function cmdResult(rest, flags, io) {
     await saveState(state, io.cwd);
     const gainUnits = contract.direction === 'lower' ? baselineUnits - withItUnits : withItUnits - baselineUnits;
     io.stdout.write(`Recorded result: baseline ${baseline}, with-it ${withIt}, gain ${fromScaled(gainUnits)}, used ${entry.used}.\n`);
-    warnIfInvalid(state, io);
+    await writeOutcome(state, io);
     return 0;
   });
 }
 
-function warnIfInvalid(state, io) {
+// result decides the contract as soon as it is recorded, so it says what it
+// decided and which spend it counted.
+async function writeOutcome(state, io) {
   const latest = state.results.at(-1);
-  if (latest.observedValidity === 'INVALID') io.stdout.write(`Trial: INVALID; ${latest.observedReason} This attempt is used.\n`);
+  if (latest.observedValidity === 'INVALID') io.stdout.write(`Trial: INVALID; ${oneLine(latest.observedReason)} This attempt is used.\n`);
+  const report = await evaluate(state, { cwd: io.cwd });
+  io.stdout.write(`Decision: ${report.verdict}${state.decision ? ' (final)' : isTerminal(report.verdict) ? ' (run trialfuse check to save it)' : ''}. Spend counted: ${formatMinutes(minutesFromStored(latest.spendHours, 'hours'))} hours, $${latest.spendUsd}.\n`);
+}
+
+// A missing step or a changed file says nothing about the thing on trial, so it
+// must not use up the attempt. Whoever means it can record result invalid.
+async function refuseUnverifiedTrial(entry, state, io) {
+  if (entry.validityClaim !== 'valid') return;
+  const refuse = (what) => { throw new Error(`${what} Nothing was recorded. If the trial itself failed, use result invalid.`); };
+  if (entry.outcome === 'scored' && !entry.calibrationVerified) {
+    const calibration = state.calibrations.find(c => c.attempt === state.results.length);
+    if (!calibration) refuse('This attempt has no calibration. Run trialfuse calibrate first.');
+    refuse(`${(await evidenceStatus(calibration, io.cwd)).warning ?? 'Calibration evidence changed'}. It must be the exact file given to calibrate.`);
+  }
+  if ((state.contract.requireEvidence || entry.outcome === 'fail') && !entry.evidence) {
+    refuse(`${entry.outcome === 'fail' ? 'A hard stop' : 'This contract'} requires evidence. Add --evidence FILE.`);
+  }
+  if (entry.evidence && !entry.evidenceVerified) refuse(`Evidence file changed while it was read: ${entry.evidence.path}.`);
 }
 
 function assertScore(valueUnits, label, contract) {
@@ -729,6 +760,13 @@ async function cmdExtend(flags, io) {
       extra.usd = fromCents(parseUsdCents(flags.usd, 'USD'));
     }
 
+    if (state.version === 1) {
+      // Adding hours to a contract without an hour limit would create one, below what is already spent.
+      if (contract.maxHours == null && extra.hours) throw new Error('This contract has no hour limit to extend.');
+      if (contract.deadline && daysBetweenSafe(contract.deadline, extra.deadline) < 0) throw new Error('Extension cannot shorten the deadline.');
+      if (hasText(flags.deadline)) parseNewDeadline(flags.deadline);
+      if (!contract.deadline && hasText(flags.deadline)) extra.days = daysBetweenSafe(todayISO(), extra.deadline);
+    }
     if (state.version === 2) {
       if ((!contract.deadline && (flags.days !== undefined || flags.deadline !== undefined)) ||
           (contract.maxHours == null && extra.hours !== 0)) throw new Error('Cannot introduce an absent v2 budget limit during follow-up.');
@@ -775,7 +813,7 @@ async function cmdExtend(flags, io) {
     assertStorableBudget(state);
     await saveState(state, io.cwd);
     const budget = effectiveBudget(state);
-    io.stdout.write(`Extended. Reason recorded: ${state.extension.reason}\n`);
+    io.stdout.write(`Extended. Reason recorded: ${oneLine(state.extension.reason)}\n`);
     io.stdout.write(`Budget now: hours ${budget.maxHours == null ? 'none' : formatMinutes(minutesFromStored(budget.maxHours, 'maxHours'))}, USD ${budget.maxUsd ?? 'none'}, deadline ${budget.deadline ?? 'none'}.\n`);
     return 0;
   });
@@ -889,7 +927,7 @@ async function normalizeV2Contract(flags, base, io) {
     opportunity: requiredText(flags.opportunity, 'Eligible opportunity'),
     minExposure: integerFlag(flags.minExposure, 'Minimum completed exposure', 1),
     requireEvidence,
-    followUp: requiredText(flags.followUp, 'Follow-up eligibility (or none)'),
+    followUp: requiredText(flags.followUp, 'Follow-up eligibility (or none)').replace(/^none$/i, 'none'),
     reopenWhen: requiredText(flags.reopenWhen, 'Reopening condition'),
     nextInvestment: requiredText(flags.nextInvestment, 'Next bounded investment if KEEP'),
     maxTrialTime, maxTrialUsd, dropMode, parent,
@@ -899,12 +937,17 @@ async function normalizeV2Contract(flags, base, io) {
 async function optionalEvidence(flags, io) {
   if (flags.evidence === undefined) return null;
   // Paths are literal. Trimming may select an entirely different file.
-  const path = flags.evidence;
+  return evidenceRecord(flags.evidence, io);
+}
+
+async function evidenceRecord(path, io) {
   const absolute = resolve(io.cwd, path);
   const target = await realpath(absolute);
   if (target === await realpath(filePath(io.cwd)) || target === await realpath(lockPath(io.cwd))) {
     throw new Error('Evidence must be separate from the active contract and lock.');
   }
+  const info = await stat(absolute);
+  if (info.isFile() && info.size === 0) throw new Error(`Evidence file is empty: ${path}. Nothing was recorded.`);
   return { path, sha256: await hashFile(absolute) };
 }
 
@@ -953,7 +996,7 @@ async function cmdCalibrate(flags, io) {
     }
     await saveState(state, io.cwd);
     io.stdout.write(`Calibration recorded for attempt ${attempt + 1}.\n`);
-    if (state.results.length > attempt) warnIfInvalid(state, io);
+    if (state.results.length > attempt) await writeOutcome(state, io);
     return 0;
   });
 }
