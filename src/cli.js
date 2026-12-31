@@ -4,6 +4,8 @@ import { access } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
 import {
   addDays,
+  assertStorableAggregate,
+  assertStorableBudget,
   createState,
   effectiveBudget,
   FILE_NAME,
@@ -27,7 +29,7 @@ import {
   totals,
   withLock,
 } from './store.js';
-import { assertDecisionConsistent, classifyV2Trial, decisionDisplay, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal } from './verdict.js';
+import { assertDecisionConsistent, budgetOverrun, classifyV2Trial, decisionDisplay, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal } from './verdict.js';
 
 export const EXIT_ERROR = 4;
 
@@ -382,8 +384,7 @@ const ANSWER_CHECKS = {
   maxExtendHours: (v) => { parseHourMinutes(v, 'Max extend hours'); },
   maxExtendUsd: (v) => { parseUsdCents(v, 'Max extend USD'); },
   maxExtendDays: (v, a) => {
-    const days = parseNonNegativeNumber(v, 'Max extend days');
-    if (a.version === '2' && !Number.isSafeInteger(days)) throw new Error('Max extend days must be an integer.');
+    parseWholeDays(v, 'Max extend days');
   },
   dropMode: oneOf('Drop mode', ['both', 'gain', 'overhead', 'either'], false),
   minExposure: (v) => { integerFlag(v, 'Minimum completed exposure', 1); },
@@ -467,7 +468,7 @@ function normalizeContract(answers) {
 
   const maxExtendHours = fromMinutes(parseHourMinutes(answers.maxExtendHours, 'Max extend hours'));
   const maxExtendUsd = fromCents(parseUsdCents(answers.maxExtendUsd, 'Max extend USD'));
-  const maxExtendDays = parseNonNegativeNumber(answers.maxExtendDays, 'Max extend days');
+  const maxExtendDays = parseWholeDays(answers.maxExtendDays, 'Max extend days');
   if (maxExtendHours == null || maxExtendUsd == null || maxExtendDays == null) {
     throw new Error('Freeze the maximum extension hours, USD, and days at init.');
   }
@@ -504,16 +505,20 @@ function requiredText(value, label) {
 async function cmdLog(rest, flags, io) {
   if (rest.length < 1) throw new Error('Usage: trialfuse log <hours> [--usd N] [--note TEXT]');
   const minutes = parseHourMinutes(rest[0], 'Hours');
-  if (minutes == null || minutes <= 0) throw new Error('Hours must be greater than 0.');
+  if (minutes == null || minutes < 0) throw new Error('Hours must be non-negative.');
   const hours = fromMinutes(minutes);
   const cents = flags.usd === undefined ? 0 : parseUsdCents(flags.usd, 'USD');
   if (flags.usd === true) throw new Error('USD needs a numeric value.');
   const usd = fromCents(cents ?? 0);
+  if (minutes === 0 && !usd) throw new Error('Hours must be greater than 0 unless recording a positive cost.');
   const note = flags.note && flags.note !== true ? String(flags.note) : '';
 
   return withLock(io.cwd, async () => {
     const { state } = await loadReady(io);
-    await refuseIfTerminal(state, io);
+    // Accounting for already-incurred spend is allowed before an exact-cap
+    // preview is finalized, just as recording a completed result is. It is
+    // never permission to start more discretionary work.
+    await refuseIfTerminal(state, io, { allowAtCap: state.version === 2 });
     state.spend.push({
       at: new Date().toISOString(),
       hours,
@@ -523,8 +528,14 @@ async function cmdLog(rest, flags, io) {
     if (state.version === 2 && state.results.length && !state.extension) {
       throw new Error('No further spending until the frozen follow-up is approved via extend.');
     }
+    assertStorableAggregate(totals(state.spend), 'Total spend');
     await saveState(state, io.cwd);
     io.stdout.write(`Logged ${/[hm]/.test(rest[0]) ? rest[0].trim() : `${hours}h`}` + (usd ? ` and $${usd}` : '') + '.\n');
+    if (state.version === 2) {
+      const over = budgetOverrun(state);
+      if (over.length) io.stdout.write(`Budget exceeded: ${over.join('; ')}. Stop new spending; run trialfuse check.\n`);
+      else if (exhaustedCaps(state).length) io.stdout.write('Budget reached. Stop new spending; record only already-completed proof or run trialfuse check.\n');
+    }
     return 0;
   });
 }
@@ -546,6 +557,7 @@ async function cmdResult(rest, flags, io) {
     if (!independentStop) await refuseIfFollowUpBlocked(state, io);
 
     const spent = totals(state.spend);
+    assertStorableAggregate(spent, 'Total spend');
     const entry = {
       at: new Date().toISOString(),
       outcome,
@@ -696,12 +708,12 @@ async function cmdExtend(flags, io) {
       if (!deadline) throw new Error('Deadline must be YYYY-MM-DD.');
       extra.deadline = deadline;
     } else if (hasText(flags.days)) {
-      const days = parseNonNegativeNumber(flags.days, 'Days');
-      if (state.version === 2 && !Number.isSafeInteger(days)) throw new Error('Days must be an integer.');
+      const days = parseWholeDays(flags.days, 'Days');
       if (!days) throw new Error('Days must be greater than 0.');
       extra.days = days;
       const base = state.version === 2 && contract.deadline ? contract.deadline : contract.deadline && contract.deadline > todayISO() ? contract.deadline : todayISO();
       extra.deadline = addDays(base, days);
+      if (!parseDate(extra.deadline)) throw new Error('Extension deadline is outside the supported calendar range.');
     }
 
     if (hasText(flags.hours)) {
@@ -755,6 +767,7 @@ async function cmdExtend(flags, io) {
       days: extra.days,
       deadline: extra.deadline,
     };
+    assertStorableBudget(state);
     await saveState(state, io.cwd);
     const budget = effectiveBudget(state);
     io.stdout.write(`Extended. Reason recorded: ${state.extension.reason}\n`);
@@ -818,6 +831,15 @@ async function persistDecision(state, io) {
 const V2_INIT_FLAGS = ['scope', 'baselineMethod', 'validityChecks', 'opportunity', 'minExposure',
   'requireEvidence', 'followUp', 'reopenWhen', 'nextInvestment', 'previous', 'reopenReason',
   'maxTrialTime', 'maxTrialUsd', 'dropMode'];
+
+function parseWholeDays(value, label) {
+  const n = parseNonNegativeNumber(value, label);
+  if (n == null) return null;
+  if (!Number.isSafeInteger(n) || !/^(?:0|[1-9]\d*)(?:\.0+)?$/.test(String(value).trim())) {
+    throw new Error(`${label} must be an integer.`);
+  }
+  return n;
+}
 
 function integerFlag(value, label, min = 0) {
   const n = parseNumber(value, label);

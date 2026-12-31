@@ -88,7 +88,7 @@ Either include the actual relevant outputs in the evidence file (as above), or
 archive the files together in one retained artifact and pass that artifact as
 `--evidence`. If using a manifest of member hashes instead, explicitly verify
 each member against the manifest yourself before relying on the decision.
-TrialFuse does not recursively check the references or prove the claims.
+TrialFuse does not recursively check the references or prove the claims. If a control is genuinely repairable, and an explicitly frozen repair-only follow-up is eligible, record the invalidity first and use the remaining allowance via `extend --eligible yes --reason "..."`; do not relax the validity criterion, increase the budget without a frozen allowance, or invent a new equivalent trial. Two actual examples are in the [PR #9 follow-up report](field-trial-blood-pr9.md).
 Do not publish local paths, secrets or private data.
 
 The next commands illustrate a completed **valid winning** trial, with invented

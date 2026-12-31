@@ -175,7 +175,22 @@ export function parseHourMinutes(value, label) {
   const text = String(value).trim();
   const parts = /^(?:(0|[1-9]\d*)h)?(?:(0|[1-9]\d*)m)?$/.exec(text);
   if (text && parts) return storableMinutes(Number(parts[1] ?? 0) * 60 + Number(parts[2] ?? 0), label);
-  return storableMinutes(decimalHourMinutes(text, label), label);
+  return storableMinutes(exactDecimalHourMinutes(text, label), label);
+}
+
+function exactDecimalHourMinutes(text, label) {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
+    throw new Error(`${label} must be a non-negative decimal, or minutes such as 7m or 1h30m.`);
+  }
+  const [whole, frac = ''] = text.split('.');
+  const denominator = 10n ** BigInt(frac.length);
+  const numerator = (BigInt(whole) * denominator + BigInt(frac || '0')) * 60n;
+  if (numerator % denominator !== 0n) {
+    throw new Error(`${label} supports only whole minutes; '${text}' hours is too precise. Write minutes as 7m or 1h30m.`);
+  }
+  const minutes = numerator / denominator;
+  if (minutes > BigInt(MAX_EXACT_MINUTES)) throw new Error(`${label} is too large to store exactly.`);
+  return Number(minutes);
 }
 
 function decimalHourMinutes(text, label) {
@@ -659,6 +674,27 @@ export async function createState(state, cwd = process.cwd()) {
     await rename(tmp, path);
   });
   return path;
+}
+
+// Individual amounts can be exact while their sum cannot be represented by the
+// existing JSON Number. Check newly recorded aggregates before saving; don't
+// reinterpret historical records that already contain canonical numbers.
+export function assertStorableAggregate({ minutes, cents }, label) {
+  if (!Number.isSafeInteger(minutes) || minutes > MAX_EXACT_MINUTES ||
+      Math.round(fromMinutes(minutes) * 60) !== minutes) {
+    throw new Error(`${label} hours cannot be stored exactly.`);
+  }
+  if (!Number.isSafeInteger(cents)) throw new Error(`${label} USD is outside the exact range.`);
+  assertStorableDecimal(cents, 2, `${label} USD`);
+}
+
+export function assertStorableBudget(state) {
+  const c = state.contract;
+  const e = state.extension ?? {};
+  assertStorableAggregate({
+    minutes: minutesFromStored(c.maxHours ?? 0, 'hours') + minutesFromStored(e.hours ?? 0, 'hours'),
+    cents: centsFromStored(c.maxUsd, 'usd') + centsFromStored(e.usd ?? 0, 'usd'),
+  }, 'Combined budget');
 }
 
 export function effectiveBudget(state) {
