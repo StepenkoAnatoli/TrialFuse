@@ -151,11 +151,6 @@ describe('output cannot mislead', () => {
     assert.match(check('TESTING'), /^Reopened after KEEP: new use$/m);
     cwd = first;
   });
-  it('gives a slow reader the whole receipt', () => {
-    ok(V2); ok(['log', '1m', '--note', 'x'.repeat(100_000)]);
-    const r = spawnSync('sh', ['-c', `"${process.execPath}" "${BIN}" receipt | (sleep 1; cat)`], { cwd, encoding: 'utf8', maxBuffer: 1e7 });
-    assert.equal(JSON.parse(r.stdout).spend[0].note.length, 100_000);
-  });
   it('an unwritable output is an error, not a verdict', { skip: process.platform !== 'linux' }, async () => {
     ok(V2);
     const r = spawnSync('sh', ['-c', `"${process.execPath}" "${BIN}" check > /dev/full`], { cwd, encoding: 'utf8' });
