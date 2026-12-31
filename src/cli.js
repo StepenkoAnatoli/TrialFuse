@@ -551,6 +551,16 @@ function refuseAmbiguousHours(text, minutes, state) {
   throw new Error(`${n} means ${n} hours, which is over the limit of ${formatMinutes(minutesFromStored(maxHours, 'maxHours'))} hours. Write ${n}m for minutes, or ${n}h if you mean hours. Nothing was logged.`);
 }
 
+// Enforce this on new attempts only, not when reading historical decisions.
+function requireAttemptTime(state, spent) {
+  const previous = state.results.at(-1);
+  const priorMinutes = previous ? minutesFromStored(previous.spendHours, 'previous trial hours') : 0;
+  if (spent.minutes <= priorMinutes) {
+    const reason = previous ? 'No new time is logged for this follow-up.' : 'No time is logged yet.';
+    throw new Error(`${reason} Log the time this trial took first, for example: trialfuse log 20m. Nothing was recorded.`);
+  }
+}
+
 async function cmdResult(rest, flags, io) {
   const outcome = rest[0] === 'fail' ? 'fail' : rest[0] === 'invalid' ? 'invalid' : 'scored';
   if (rest[0] && !['fail', 'invalid'].includes(rest[0])) {
@@ -571,9 +581,7 @@ async function cmdResult(rest, flags, io) {
     assertStorableAggregate(spent, 'Total spend');
     // A decisive result closes the contract, and time logged after it is refused.
     // An independent hard stop can only DROP, and log is not open to it.
-    if (spent.minutes === 0 && !independentStop) {
-      throw new Error('No time is logged yet. Log the time this trial took first, for example: trialfuse log 20m. Nothing was recorded.');
-    }
+    if (!independentStop) requireAttemptTime(state, spent);
     const entry = {
       at: new Date().toISOString(),
       outcome,
@@ -992,6 +1000,8 @@ async function cmdCalibrate(flags, io) {
     } else {
       // Failed calibration consumes a bounded attempt, but is not a scored trial.
       const spent = totals(state.spend);
+      assertStorableAggregate(spent, 'Total spend');
+      requireAttemptTime(state, spent);
       state.results.push({ at: new Date().toISOString(), outcome: 'invalid', note,
         validityClaim: 'invalid', validityReason: status === 'fail' ? `Calibration failed: ${note}` : 'Calibration required evidence not verified.',
         spendHours: spent.hours, spendUsd: spent.usd, aggregationReceipt: state.contract.aggregationReceipt,

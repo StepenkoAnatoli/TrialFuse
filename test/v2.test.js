@@ -274,24 +274,26 @@ describe('validity-first v2 CLI', () => {
     assert.equal(run(cwd, ['log', '1']).status, 4);
     assert.equal(run(cwd, ['extend', '--reason', 'unattested']).status, 4);
     ok(cwd, EXT);
-    ok(cwd, CAL); ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
+    ok(cwd, ['log', '1m']); ok(cwd, CAL); ok(cwd, WIN); verdict(cwd, 'KEEP', 0);
     assert.equal((await state(cwd)).results[0].frozenVerdict, 'INCONCLUSIVE');
     assert.equal(run(cwd, EXT).status, 4);
   });
   it('failed calibration consumes bounded attempt; follow-up failure PARKs', () => {
     ok(cwd, INIT);
+    ok(cwd, ['log', '1m']);
     ok(cwd, ['calibrate', '--status', 'fail', '--note', 'ceiling in pilot']);
     assert.match(verdict(cwd, 'INCONCLUSIVE', 3).stdout, /Calibration failed/);
     ok(cwd, EXT);
+    ok(cwd, ['log', '1m']);
     ok(cwd, ['calibrate', '--status', 'fail', '--note', 'still not representative']);
     assert.match(verdict(cwd, 'PARK', 5).stdout, /Follow-up exhausted/);
     assert.equal(run(cwd, EXT).status, 4);
   });
   it('second inconclusive trial PARKs while a valid negative follow-up DROPs', async () => {
-    ok(cwd, INIT); ok(cwd, CAL); ok(cwd, mid); ok(cwd, EXT); ok(cwd, CAL); ok(cwd, mid);
+    ok(cwd, INIT); ok(cwd, CAL); ok(cwd, mid); ok(cwd, EXT); ok(cwd, ['log', '1m']); ok(cwd, CAL); ok(cwd, mid);
     verdict(cwd, 'PARK', 5); assert.equal(run(cwd, WIN).status, 4);
     const next = join(cwd, 'negative'); await mkdir(next);
-    ok(next, INIT); ok(next, CAL); ok(next, mid); ok(next, EXT); ok(next, CAL);
+    ok(next, INIT); ok(next, CAL); ok(next, mid); ok(next, EXT); ok(next, ['log', '1m']); ok(next, CAL);
     ok(next, negative); verdict(next, 'DROP', 1);
   });
   it('no first calibration never authorizes a large apparent win', () => {
@@ -400,7 +402,7 @@ describe('validity-first v2 CLI', () => {
     verdict(cwd, 'INCONCLUSIVE', 3);
     assert.equal(run(cwd, EXT).status, 4);
     assert.equal(run(cwd, [...EXT, '--hours', '1']).status, 4);
-    ok(cwd, [...EXT, '--hours', '1', '--usd', '1']); ok(cwd, CAL); ok(cwd, WIN);
+    ok(cwd, [...EXT, '--hours', '1', '--usd', '1']); ok(cwd, ['log', '1m']); ok(cwd, CAL); ok(cwd, WIN);
     verdict(cwd, 'KEEP', 0);
   });
   it('rejects extension date with absent deadline, fractional days, and bare flags', () => {

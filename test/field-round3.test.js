@@ -44,7 +44,7 @@ describe('accounting and numeric boundaries from the next 50',()=>{
   ok(init);await cal();ok(set(WIN,'--with-it','60'));assert.equal(run(['check']).status,3);
   const before=await raw();const bad=run(['extend','--eligible','yes','--reason','repair','--usd','0.01']);
   assert.equal(bad.status,4,bad.stdout+bad.stderr);assert.match(bad.stderr,/Combined budget USD cannot be stored exactly/);assert.equal(await raw(),before);
-  ok(['extend','--eligible','yes','--reason','repair without extra funds']);await cal();ok(WIN);assert.equal(run(['check']).status,0);
+  ok(['extend','--eligible','yes','--reason','repair without extra funds']);await cal();ok(['log','1m']);ok(WIN);assert.equal(run(['check']).status,0);
  });
  it('refuses an aggregate spend that cannot round-trip before writing a broken spend receipt',async()=>{
   ok(set(set(INIT,'--max-hours','10m'),'--max-usd','70368744177664.02'));await cal();ok(['log','1m','--usd','70368744177664']);

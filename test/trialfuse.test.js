@@ -202,6 +202,7 @@ describe('trialfuse', () => {
     assert.equal(run(cwd, INIT).status, 0);
     assert.equal(run(cwd, MID).status, 0);
     assert.equal(run(cwd, ['extend', '--reason', 'one follow-up', '--hours', '4', '--usd', '5']).status, 0);
+    assert.equal(run(cwd, ['log', '1m']).status, 0);
     assert.equal(run(cwd, MID).status, 0);
     assert.equal(run(cwd, ['check']).status, 1);
 
@@ -507,6 +508,7 @@ describe('trialfuse', () => {
     assert.match(first.stdout, /^INCONCLUSIVE$/m);
 
     assert.equal(run(cwd, ['extend', '--reason', 'one follow-up', '--hours', '4', '--usd', '5']).status, 0);
+    assert.equal(run(cwd, ['log', '1m']).status, 0);
     assert.equal(run(cwd, MID).status, 0);
     const second = run(cwd, ['check']);
     assert.equal(second.status, 1);

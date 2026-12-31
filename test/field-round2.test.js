@@ -56,7 +56,7 @@ describe('0.2.1 field round robustness', () => {
   });
 
   it('a failed calibration visibly consumes an invalid attempt',async()=>{
-    ok(INIT); const r=ok(['calibrate','--status','fail','--note','control disagreed']);
+    ok(INIT); ok(['log','1m']); const r=ok(['calibrate','--status','fail','--note','control disagreed']);
     assert.match(r.stdout,/Trial: INVALID; Calibration failed: control disagreed.*attempt is used/);
     assert.equal(run(['check']).status,5);
   });

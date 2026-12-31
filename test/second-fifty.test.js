@@ -71,8 +71,68 @@ describe('a result is recorded only when it can count', () => {
     ok(['log', '1m']);
     assert.match(ok([...score(90), ...VALID]), /^Decision: KEEP \(final\)\. Spend counted: 1m hours, \$0\.5\.$/m);
   });
+  for (const v2 of [false, true]) it(`requires new time for every follow-up result in v${v2 ? 2 : 1}`, async () => {
+    const init = v2 ? set(set(V2, '--max-usd', '1'), '--max-hours', '20m') : [...set(V1, '--max-usd', '1'), '--max-hours', '20m'];
+    const trial = n => [...score(n), ...(v2 ? VALID : [])];
+    const resultCommands = [trial(90), ['result', 'fail', '--note', 'harm', ...(v2 ? VALID : [])]];
+    if (v2) resultCommands.push(['result', 'invalid', '--note', 'failed test', ...VALID.slice(2)]);
+    ok(init);
+    ok(['log', '1m']);
+    if (v2) ok(CAL);
+    ok(trial(80)); check('INCONCLUSIVE');
+    ok(['extend', '--reason', 'r', ...(v2 ? ['--eligible', 'yes'] : ['--hours', '1m'])]);
+    if (v2) ok(CAL);
+    ok(['log', '0m', '--usd', '0.01']);
+    for (const args of resultCommands) {
+      const before = await file();
+      const r = plain(args);
+      assert.equal(r.status, 4, r.stdout + r.stderr);
+      assert.match(r.stderr, /No new time.*Nothing was recorded/);
+      assert.equal(await file(), before);
+    }
+    ok(['log', '25m']);
+    assert.equal(plain(trial(90)).status, 4);
+    check(v2 ? 'PARK' : 'DROP');
+  });
+  it('requires time before a failed calibration can consume either attempt', async () => {
+    const failed = ['calibrate', '--status', 'fail', '--note', 'control disagreed'];
+    ok(set(V2, '--max-usd', '1'));
+    ok(['log', '0m', '--usd', '0.01']);
+    let before = await file();
+    let r = plain(failed);
+    assert.equal(r.status, 4, r.stdout + r.stderr);
+    assert.match(r.stderr, /No time is logged yet.*Nothing was recorded/);
+    assert.equal(await file(), before);
+    ok(['log', '1m']);
+    ok(failed); check('INCONCLUSIVE');
+    ok(['extend', '--reason', 'r', '--eligible', 'yes']);
+    before = await file();
+    r = plain(failed);
+    assert.equal(r.status, 4, r.stdout + r.stderr);
+    assert.match(r.stderr, /No new time.*Nothing was recorded/);
+    assert.equal(await file(), before);
+    ok(['log', '1m']); ok(['log', '0m', '--usd', '0.01']);
+    ok(failed); check('PARK');
+    await rm(join(cwd, 'trialfuse.json'));
+    // With no eligible follow-up, the first failed calibration would close at once.
+    ok(set(V2, '--follow-up', 'none'));
+    before = await file();
+    r = plain(failed);
+    assert.equal(r.status, 4, r.stdout + r.stderr);
+    assert.equal(await file(), before);
+    ok(['log', '1m']); ok(failed); check('PARK');
+  });
+  it('accepts passing calibration without time and a timely logged follow-up', async () => {
+    ok(V2); ok(CAL);
+    ok(['log', '1m']); ok([...score(80), ...VALID]); check('INCONCLUSIVE');
+    ok(['extend', '--reason', 'r', '--eligible', 'yes']);
+    const r = plain(CAL);
+    assert.equal(r.status, 0, r.stderr);
+    ok(['log', '1m']);
+    assert.match(plain([...score(90), ...VALID]).stdout, /^Decision: KEEP.*2m hours/m);
+  });
   it('never blocks an independent hard stop, which has no way to log time', async () => {
-    ok(V2); ok(['calibrate', '--status', 'fail', '--note', 'n']);
+    ok(V2); ok(['log', '1m']); ok(['calibrate', '--status', 'fail', '--note', 'n']);
     await writeFile(join(cwd, 'harm.txt'), 'proof');
     assert.equal(plain(['log', '1m']).status, 4);
     const r = plain(['result', 'fail', '--note', 'n', ...VALID, '--evidence', 'harm.txt']);
@@ -145,7 +205,7 @@ describe('a contract stays readable', () => {
       await rm(join(cwd, 'trialfuse.json'));
     };
     ok([...V1, '--max-hours', '2']);
-    await writeFile(join(cwd, 'e.txt'), 'a'); ok([...score(90), '--evidence', 'e.txt']); await writeFile(join(cwd, 'e.txt'), 'b');
+    await writeFile(join(cwd, 'e.txt'), 'a'); ok(['log', '1m']); ok([...score(90), '--evidence', 'e.txt']); await writeFile(join(cwd, 'e.txt'), 'b');
     check('INCONCLUSIVE');
     await forge((s) => { s.decision = { verdict: 'KEEP', at: new Date().toISOString(), reason: 'forged' }; });
     ok([...V1, '--deadline', day(20)]);
@@ -153,7 +213,7 @@ describe('a contract stays readable', () => {
   });
   it('a saved v1 DROP survives the return of its evidence file', async () => {
     ok([...V1, '--max-hours', '2']); ok(score(80)); ok(['extend', '--reason', 'r', '--hours', '1']);
-    await writeFile(join(cwd, 'e.txt'), 'a'); ok([...score(90), '--evidence', 'e.txt']);
+    await writeFile(join(cwd, 'e.txt'), 'a'); ok(['log', '1m']); ok([...score(90), '--evidence', 'e.txt']);
     await rename(join(cwd, 'e.txt'), join(cwd, 'x.txt')); check('DROP');
     await rename(join(cwd, 'x.txt'), join(cwd, 'e.txt')); check('DROP');
   });
@@ -175,7 +235,7 @@ describe('output cannot mislead', () => {
   });
   it('shows the first trial and the reopened contract beside a KEEP', async () => {
     ok(V2); ok(CAL); ok([...score(80), ...VALID]);
-    ok(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '1']); ok(CAL); ok([...score(90), ...VALID]);
+    ok(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '1']); ok(CAL); ok(['log', '1m']); ok([...score(90), ...VALID]);
     assert.match(check('KEEP'), /^First trial: gain 10; this verdict comes from the follow-up\.$/m);
     const first = cwd;
     cwd = join(first, 'again');

@@ -52,10 +52,11 @@ describe('hours and minutes', () => {
 
   it('takes the same forms for frozen and extension limits', async () => {
     ok(set(set(INIT, '--max-hours', '50m'), '--max-extend-hours', '10m'));
+    ok(['log', '1m']);
     ok(['calibrate', '--status', 'fail', '--note', 'n']);
     assert.match(run(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '11m']).stderr, /cannot exceed/);
     ok(['extend', '--eligible', 'yes', '--reason', 'r', '--hours', '10m']);
-    ok(['log', '59m']);
+    ok(['log', '58m']);
     assert.equal(run(['check']).status, 3);
     ok(['log', '1m']);
     assert.equal(run(['check']).status, 5);
@@ -289,6 +290,7 @@ describe('what fifty contracts showed', () => {
     assert.match(ok(set(SCORE, '--used', 'no')).stdout, /^Trial: INVALID; Tool not used.*attempt is used\.$/m);
     ok(['extend', '--eligible', 'yes', '--reason', 'r']);
     ok(['calibrate', '--status', 'pass', '--note', 'n']);
+    ok(['log', '1m']);
     assert.doesNotMatch(ok(SCORE).stdout, /INVALID/);
   });
 
