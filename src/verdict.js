@@ -446,6 +446,11 @@ export function decisionDisplay(report, state) {
 
 export function formatCheck(report, state) {
   const display = decisionDisplay(report, state);
+  // The stored reason keeps its old words; the screen must not offer what extend refuses.
+  if (state.version === 1 && v1FollowUp(state.contract) === 'none') {
+    display.reason = display.reason.replace(/ One finite follow-up is allowed via trialfuse extend\.$/,
+      ' No follow-up is possible, because the frozen extension adds nothing.');
+  }
   const lines = [`Question: ${report.contract.question}`, report.verdict, display.reason];
   lines.push(`Budget: ${report.budget}`);
   lines.push(`Budget growth: ${report.growth}`);
@@ -455,10 +460,74 @@ export function formatCheck(report, state) {
     const [first] = state.results;
     lines.push(`First trial: ${first.observedValidity === 'INVALID' ? 'INVALID' : first.outcome === 'scored' ? `gain ${fromScaled(gainOf(first, state.contract))}` : first.outcome}; this verdict comes from ${state.extension ? 'the follow-up' : 'a later hard stop'}.`);
   }
+  const borderline = keepLineNote(report, state);
+  if (borderline) lines.push(borderline);
   const parent = state.contract.parent;
   if (parent) lines.push(`Reopened after ${parent.verdict}: ${parent.reopenReason}`);
   for (const warning of report.warnings) lines.push(`Warning: ${warning}`);
   return `${lines.map(oneLine).join('\n')}\n`;
+}
+
+// Two scorers of the same finding often differ by a step, so a KEEP that holds
+// only at this exact gain says so. Text only: it is not part of the verdict, the
+// saved reason or the receipt.
+export function keepLineNote(report, state) {
+  const result = state.results.at(-1);
+  if (report.verdict !== 'KEEP' || result?.outcome !== 'scored') return null;
+  if (gainOf(result, state.contract) !== scaledFromStored(state.contract.minGain, 'minGain')) return null;
+  return `Borderline: a gain of ${state.contract.minGain} is exactly the minimum for KEEP. Any smaller gain would not be KEEP, so have someone else score it too before relying on it.`;
+}
+
+// A v1 extend has to change something. Without a deadline it can always set one for
+// today, which adds 0 days.
+function v1FollowUp(c) {
+  if (c.maxExtendDays > 0 || c.maxExtendUsd > 0 || (c.maxHours != null && c.maxExtendHours > 0)) return 'room';
+  return c.deadline ? 'none' : 'today';
+}
+
+// What the frozen numbers will do, in words, for init. The rules themselves are in
+// classifyScore and classifyV2Trial; keep this text in step with them.
+export function explainContract({ version, contract: c }) {
+  const v2 = version === 2;
+  const lower = c.direction === 'lower';
+  const min = scaledFromStored(c.minScore, 'minScore');
+  const max = scaledFromStored(c.maxScore, 'maxScore');
+  const minGain = scaledFromStored(c.minGain, 'minGain');
+  const small = `a gain of ${c.tooSmallGain} or less`;
+  const drop = {
+    both: `${small} together with overhead above the limit. A small gain alone is not enough.`,
+    gain: `${small}, whatever the overhead.`,
+    overhead: 'overhead above the limit, whatever the gain.',
+    either: `${small}, or overhead above the limit.`,
+  }[v2 ? c.dropMode : 'both'];
+  const other = v2
+    ? (c.followUp === 'none' ? 'PARK.' : 'one follow-up if eligible, when the budget or its frozen extension has room and extend is run before a limit is passed. Otherwise PARK.')
+    : {
+      room: 'one follow-up. It is DROP if that is not KEEP, or if the budget is exceeded first.',
+      today: 'one follow-up, only by running extend --deadline with that day\'s date and finishing the same day. It is DROP if that is not KEEP, or if the budget is exceeded first.',
+      none: 'no follow-up, because the frozen extension adds nothing. It is DROP once the budget is exceeded.',
+    }[v1FollowUp(c)];
+  let limit = `${c.requireCost || c.maxTrialUsd != null ? 'time and cost' : 'time (and cost, if recorded)'} at most ${c.maxOverhead}x the baseline`;
+  if (c.maxTrialTime != null) limit += `; time also at most ${c.maxTrialTime}, the only time limit if the baseline time is 0`;
+  if (c.maxTrialUsd != null) limit += `; cost also at most $${c.maxTrialUsd}, the only cost limit if the baseline cost is $0`;
+  const lines = [
+    'What a scored trial will take:',
+    `  KEEP: a gain of ${c.minGain} or more${lower ? ' (the score going down)' : ''}, with overhead within the limit.`,
+    `  DROP: ${drop} The drop condition above also means DROP${v2 ? ', with an evidence file that shows it' : ''}.`,
+    `  Anything else: ${other}`,
+    `  Overhead limit: ${limit}.`,
+    v2 ? `  A score counts only if recorded as valid, after a passed calibration, with the thing used, at least ${c.minExposure} completed${c.requireEvidence ? ', evidence attached' : ''} and the budget not exceeded.`
+      : '  A score counts only with the thing used and the budget not exceeded. If you attach an evidence file, KEEP also needs it unchanged when check saves the decision.',
+  ];
+  // Only v1 can freeze a gain that doesn't fit the scale; v2 refuses it.
+  if (minGain > max - min) {
+    lines.push(`Warning: KEEP can't be reached. A gain of ${c.minGain} doesn't fit scores from ${c.minScore} to ${c.maxScore}, so this contract can only end as DROP. Nothing is logged yet: to change the numbers, remove trialfuse.json and run init again.`);
+    return lines;
+  }
+  const bound = lower ? min + minGain : max - minGain;
+  const exact = bound === (lower ? max : min);
+  lines.push(`  Baseline score: ${exact ? 'exactly' : lower ? 'at least' : 'at most'} ${fromScaled(bound)}. ${lower ? 'Below' : 'Above'} that there is no room for the gain, ${v2 ? 'and the score does not count' : 'so KEEP is out of reach'}.`);
+  return lines;
 }
 
 // Stored text is printed on one line without control characters, so that a note
