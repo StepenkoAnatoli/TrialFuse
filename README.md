@@ -125,6 +125,12 @@ Commit after `init`, `result` and `check`: checking out an older version of `tri
 
 In scripts, read the verdict word as well as the exit code: a failed `npx` also exits 1, and `--help` exits 0.
 
+### What init and a borderline KEEP tell you
+
+`init` ends with what the frozen numbers will do: the gain KEEP and DROP each take, what happens in between, the overhead limit, and the highest (or lowest) baseline score that still leaves room for a KEEP. Read it before you spend anything. A v1 contract whose minimum gain doesn't fit the score range is still written, with a warning that KEEP can't be reached; v2 refuses it.
+
+When a KEEP has exactly the minimum gain, `result` and `check` add a line that starts with `Borderline:`. It asks for a second scorer and changes nothing else: the verdict, exit code, saved file and receipt stay as they are. On a yes/no score every KEEP is borderline, because one step is the whole scale.
+
 ### Reading exact guardrails
 
 `check` displays time and cost comparisons separately using the exact measured operands and frozen limits, including zero-baseline and absolute-cap cases. The receipt retains the original stored reasons and also provides a derived `display` object for presentation. Previously recorded reasons may contain rounded ratios; they remain untouched and verified for historical compatibility. The displayed comparisons do not alter any verdict.

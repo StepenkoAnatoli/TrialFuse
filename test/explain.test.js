@@ -1,0 +1,117 @@
+// init explains its own numbers, and a KEEP exactly on the line says so (docs/DECISIONS.md, item 16).
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'trialfuse.js');
+const BASE = { project: 'Demo', question: 'Q?', proof: 'P', test: 'T', metric: 'points', direction: 'higher',
+  'min-gain': 15, 'too-small': 5, 'max-overhead': 1.5, aggregation: 'one pair', 'require-cost': 'no', 'max-score': 100,
+  'max-hours': 2, 'max-usd': 0, 'max-extend-hours': 1, 'max-extend-usd': 0, 'max-extend-days': 0, 'drop-if': 'harm' };
+const V2 = { ...BASE, version: 2, scope: 's', 'baseline-method': 'b', 'validity-checks': 'v', opportunity: 'o',
+  'min-exposure': 10, 'require-evidence': 'no', 'follow-up': 'f', 'reopen-when': 'r', 'next-investment': 'n' };
+
+let cwd;
+beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'trialfuse-explain-')); });
+afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
+const run = (...args) => spawnSync(process.execPath, [BIN, ...args.map(String)], { cwd, encoding: 'utf8' });
+const ok = (...args) => { const r = run(...args); assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout; };
+const init = (fields) => ok('init', ...Object.entries(fields).map(([k, v]) => `--${k}=${v}`));
+const line = (out, name) => out.split('\n').find((l) => l.trim().startsWith(name))?.trim();
+const score = (baseline, withIt, withItTime = 10) => ['result', '--baseline', baseline, '--with-it', withIt,
+  '--baseline-time', 10, '--with-it-time', withItTime, '--used', 'yes', '--note', 'n'];
+const VALID = ['--validity', 'valid', '--validity-reason', 'ok', '--assigned', 10, '--completed', 10];
+const ready = (fields) => { init(fields); ok('log', '1m'); if (fields.version === 2) ok('calibrate', '--status', 'pass', '--note', 'n'); };
+
+describe('init says what its numbers will do', () => {
+  it('explains a v2 contract with the default DROP mode', () => {
+    const out = init({ ...V2, 'require-evidence': 'yes' });
+    assert.ok(out.endsWith([
+      'Drop if: harm',
+      'What a scored trial will take:',
+      '  KEEP: a gain of 15 or more, with overhead within the limit.',
+      '  DROP: a gain of 5 or less together with overhead above the limit. A small gain alone is not enough. The drop condition above also means DROP.',
+      '  Anything else: one follow-up if eligible and the budget has room, otherwise PARK.',
+      '  Overhead limit: time (and cost, if recorded) at most 1.5x the baseline.',
+      '  A score counts only after a passed calibration, with the thing used, at least 10 completed, evidence attached and the budget not exceeded.',
+      '  Baseline score: at most 85. Above that there is no room for the gain, and the score does not count.',
+      '',
+    ].join('\n')), out);
+  });
+  for (const [mode, text] of [
+    ['gain', 'DROP: a gain of 5 or less, whatever the overhead.'],
+    ['overhead', 'DROP: overhead above the limit, whatever the gain.'],
+    ['either', 'DROP: a gain of 5 or less, or overhead above the limit.'],
+  ]) it(`explains --drop-mode ${mode}`, () => {
+    assert.ok(line(init({ ...V2, 'drop-mode': mode }), 'DROP:').startsWith(text));
+  });
+  it('explains absolute caps, a required cost and a contract without a follow-up', () => {
+    const out = init({ ...V2, 'max-trial-time': 300, 'max-trial-usd': 5, 'follow-up': 'none' });
+    assert.equal(line(out, 'Anything else:'), 'Anything else: PARK.');
+    assert.equal(line(out, 'Overhead limit:'), 'Overhead limit: time and cost at most 1.5x the baseline; '
+      + 'time also at most 300, the only time limit if the baseline time is 0; '
+      + 'cost also at most $5, the only cost limit if the baseline cost is $0.');
+  });
+  it('explains a v1 contract, and that no follow-up is possible when the extension is zero', async () => {
+    assert.match(line(init(BASE), 'Anything else:'), /one follow-up\. It is DROP if that is not KEEP/);
+    await rm(join(cwd, 'trialfuse.json'));
+    assert.match(line(init({ ...BASE, 'max-extend-hours': 0 }), 'Anything else:'), /no follow-up.*DROP once the budget is exceeded/);
+    ok('log', '1m'); ok(...score(70, 80));
+    assert.equal(run('extend', '--reason', 'r').status, 4);
+  });
+  it('names the baseline score from which KEEP is out of reach, as the result then does', async () => {
+    for (const [fields, last, beyond, text] of [
+      [V2, [85, 100], [86, 100], 'at most 85. Above'],
+      [{ ...V2, direction: 'lower', 'min-score': 1 }, [16, 1], [15, 1], 'at least 16. Below'],
+    ]) {
+      assert.ok(line(init(fields), 'Baseline score:').startsWith(`Baseline score: ${text}`));
+      await rm(join(cwd, 'trialfuse.json'));
+      ready(fields); assert.match(ok(...score(...last), ...VALID), /^Decision: KEEP/m);
+      await rm(join(cwd, 'trialfuse.json'));
+      ready(fields); assert.match(ok(...score(...beyond), ...VALID), /^Trial: INVALID; Test lacks headroom/m);
+      await rm(join(cwd, 'trialfuse.json'));
+    }
+    assert.match(init({ ...V2, 'min-gain': 1, 'too-small': 0, 'max-score': 1 }), /Baseline score: exactly 0\. Above/);
+  });
+  it('warns when KEEP cannot be reached in v1, and still writes the contract', async () => {
+    const out = init({ ...BASE, 'max-score': 10 });
+    assert.match(out, /^Warning: KEEP can't be reached\. A gain of 15 doesn't fit scores from 0 to 10, so this contract can only end as DROP\./m);
+    assert.equal(line(out, 'Baseline score:'), undefined);
+    assert.equal(JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8')).contract.minGain, 15);
+    await rm(join(cwd, 'trialfuse.json'));
+    assert.doesNotMatch(init({ ...BASE, 'max-score': 15 }), /Warning/);
+  });
+});
+
+describe('a KEEP exactly on the line', () => {
+  const NOTE = /^Borderline: a gain of 15 is exactly the minimum for KEEP\./m;
+  for (const fields of [BASE, V2]) {
+    const v2 = fields.version === 2;
+    const trial = (...args) => [...score(...args), ...(v2 ? VALID : [])];
+    it(`is flagged by result and check in v${v2 ? 2 : 1}, and nowhere else`, async () => {
+      ready(fields);
+      assert.match(ok(...trial(70, 85)), NOTE);
+      const checked = run('check');
+      assert.equal(checked.status, 0);
+      assert.match(checked.stdout, NOTE);
+      const saved = await readFile(join(cwd, 'trialfuse.json'), 'utf8');
+      assert.doesNotMatch(saved, /Borderline/);
+      assert.match(run('check').stdout, NOTE, 'a decision saved earlier is flagged too');
+      assert.equal(await readFile(join(cwd, 'trialfuse.json'), 'utf8'), saved);
+      if (v2) assert.doesNotMatch(ok('receipt'), /Borderline/);
+      for (const args of [[70, 85.000001], [70, 84.999999], [70, 85, 16]]) { // above, below, on the line but too slow
+        await rm(join(cwd, 'trialfuse.json'));
+        ready(fields);
+        assert.doesNotMatch(ok(...trial(...args)), /Borderline/);
+        assert.doesNotMatch(run('check').stdout, /Borderline/);
+      }
+    });
+  }
+  it('is flagged when lower is better', () => {
+    ready({ ...V2, direction: 'lower' });
+    assert.match(ok(...score(85, 70), ...VALID), NOTE);
+  });
+});

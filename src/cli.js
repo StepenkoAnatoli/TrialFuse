@@ -30,7 +30,7 @@ import {
   totals,
   withLock,
 } from './store.js';
-import { assertDecisionConsistent, budgetOverrun, classifyV2Trial, decisionDisplay, evaluate, evidenceStatus, exhaustedCaps, formatCheck, isTerminal, oneLine } from './verdict.js';
+import { assertDecisionConsistent, budgetOverrun, classifyV2Trial, decisionDisplay, evaluate, evidenceStatus, exhaustedCaps, explainContract, formatCheck, isTerminal, keepLineNote, oneLine } from './verdict.js';
 
 export const EXIT_ERROR = 4;
 
@@ -231,6 +231,7 @@ async function cmdInit(flags, io) {
     io.stdout.write(`Proof: ${oneLine(contract.proof)}\n`);
     io.stdout.write(`Test: ${oneLine(contract.test)}\n`);
     io.stdout.write(`Drop if: ${oneLine(contract.dropIf)}\n`);
+    io.stdout.write(`${explainContract(state).join('\n')}\n`);
     return 0;
   }, io.stderr);
 }
@@ -679,6 +680,8 @@ async function writeOutcome(state, io) {
   if (latest.observedValidity === 'INVALID') io.stdout.write(`Trial: INVALID; ${oneLine(latest.observedReason)} This attempt is used.\n`);
   const report = await evaluate(state, { cwd: io.cwd });
   io.stdout.write(`Decision: ${report.verdict}${state.decision ? ' (final)' : isTerminal(report.verdict) ? ' (run trialfuse check to save it)' : ''}. Spend counted: ${formatMinutes(minutesFromStored(latest.spendHours, 'hours'))} hours, $${latest.spendUsd}.\n`);
+  const borderline = keepLineNote(report, state);
+  if (borderline) io.stdout.write(`${borderline}\n`);
 }
 
 // A missing step or a changed file says nothing about the thing on trial, so it
