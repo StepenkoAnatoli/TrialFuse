@@ -38,7 +38,7 @@ describe('init says what its numbers will do', () => {
       'What a scored trial will take:',
       '  KEEP: a gain of 15 or more, with overhead within the limit.',
       '  DROP: a gain of 5 or less together with overhead above the limit. A small gain alone is not enough. The drop condition above also means DROP, with an evidence file that shows it.',
-      '  Anything else: one follow-up if eligible and the budget or its frozen extension has room, otherwise PARK.',
+      '  Anything else: one follow-up if eligible, when the budget or its frozen extension has room and extend is run before a limit is passed. Otherwise PARK.',
       '  Overhead limit: time (and cost, if recorded) at most 1.5x the baseline.',
       '  A score counts only if recorded as valid, after a passed calibration, with the thing used, at least 10 completed, evidence attached and the budget not exceeded.',
       '  Baseline score: at most 85. Above that there is no room for the gain, and the score does not count.',
@@ -59,19 +59,49 @@ describe('init says what its numbers will do', () => {
       + 'time also at most 300, the only time limit if the baseline time is 0; '
       + 'cost also at most $5, the only cost limit if the baseline cost is $0.');
   });
-  it('explains a v1 contract, and that no follow-up is possible when the extension is zero', async () => {
-    assert.match(line(init(BASE), 'Anything else:'), /one follow-up\. It is DROP if that is not KEEP/);
-    const again = async (fields) => { await rm(join(cwd, 'trialfuse.json')); return line(init(fields), 'Anything else:'); };
+  it('explains a v1 contract', () => {
+    assert.ok(init(BASE).endsWith([
+      'Drop if: harm',
+      'What a scored trial will take:',
+      '  KEEP: a gain of 15 or more, with overhead within the limit.',
+      '  DROP: a gain of 5 or less together with overhead above the limit. A small gain alone is not enough. The drop condition above also means DROP.',
+      '  Anything else: one follow-up. It is DROP if that is not KEEP, or if the budget is exceeded first.',
+      '  Overhead limit: time (and cost, if recorded) at most 1.5x the baseline.',
+      '  A score counts only with the thing used and the budget not exceeded. If you attach an evidence file, KEEP also needs it unchanged when check saves the decision.',
+      '  Baseline score: at most 85. Above that there is no room for the gain, so KEEP is out of reach.',
+      '',
+    ].join('\n')));
+  });
+  it('mentions a required cost pair, and evidence only when it is required', async () => {
+    assert.match(line(init({ ...V2, 'require-cost': 'yes' }), 'Overhead limit:'), /^Overhead limit: time and cost at most/);
+    await rm(join(cwd, 'trialfuse.json'));
+    assert.doesNotMatch(line(init(V2), 'A score counts'), /evidence/);
+  });
+  it('says which v1 follow-up is possible, as extend then allows', async () => {
+    const again = async (fields) => { await rm(join(cwd, 'trialfuse.json'), { force: true }); return line(init(fields), 'Anything else:'); };
     const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
     const fixed = { ...BASE, 'max-extend-hours': 0, deadline: day(5) };
     assert.match(await again(fixed), /no follow-up.*DROP once the budget is exceeded/);
     ok('log', '1m'); ok(...score(70, 80));
+    const open0 = run('check');
+    assert.equal(open0.status, 3);
+    assert.match(open0.stdout, /No follow-up is possible, because the frozen extension adds nothing\.$/m);
+    assert.doesNotMatch(open0.stdout, /via trialfuse extend/);
     for (const extra of [[], ['--days', 1], ['--hours', '1m'], ['--usd', 1], ['--deadline', day(5)], ['--deadline', day(6)]]) {
       assert.equal(run('extend', '--reason', 'r', ...extra).status, 4, extra.join(' '));
     }
-    // Without a deadline, v1 accepts one that adds 0 days, so a follow-up is possible.
+    for (const [room, flags] of [['max-extend-days', ['--days', 1]], ['max-extend-usd', ['--usd', 1]], ['max-extend-hours', ['--hours', '1m']]]) {
+      assert.match(await again({ ...fixed, [room]: 1 }), /: one follow-up\. It is DROP/, room);
+      ok('log', '1m'); ok(...score(70, 80));
+      assert.match(run('check').stdout, /via trialfuse extend/);
+      ok('extend', '--reason', 'r', ...flags);
+    }
+    // Extra hours are no room where there is no hour limit.
+    const { 'max-hours': hours, ...noHours } = { ...fixed, 'max-extend-hours': 1 };
+    assert.match(await again(noHours), /no follow-up/);
+    // Without a deadline, v1 accepts one for the same day, which adds 0 days.
     const { deadline, ...open } = fixed;
-    assert.match(await again(open), /one follow-up\./);
+    assert.match(await again(open), /one follow-up, only by running extend --deadline with that day's date/);
     ok('log', '1m'); ok(...score(70, 80));
     const local = new Date(); // v1 counts the local day
     ok('extend', '--reason', 'r', '--deadline', [local.getFullYear(), local.getMonth() + 1, local.getDate()].map((n) => String(n).padStart(2, '0')).join('-'));
@@ -102,6 +132,8 @@ describe('init says what its numbers will do', () => {
       await rm(join(cwd, 'trialfuse.json'));
     }
     assert.match(init({ ...V2, 'min-gain': 1, 'too-small': 0, 'max-score': 1 }), /Baseline score: exactly 0\. Above/);
+    await rm(join(cwd, 'trialfuse.json'));
+    assert.match(init({ ...V2, direction: 'lower', 'min-gain': 9, 'min-score': 1, 'max-score': 10 }), /Baseline score: exactly 10\. Below/);
   });
   it('warns when KEEP cannot be reached in v1, and still writes the contract', async () => {
     const out = init({ ...BASE, 'max-score': 10 });
@@ -110,6 +142,10 @@ describe('init says what its numbers will do', () => {
     assert.equal(JSON.parse(await readFile(join(cwd, 'trialfuse.json'), 'utf8')).contract.minGain, 15);
     await rm(join(cwd, 'trialfuse.json'));
     assert.doesNotMatch(init({ ...BASE, 'max-score': 15 }), /Warning/);
+    await rm(join(cwd, 'trialfuse.json'));
+    assert.match(init({ ...BASE, 'min-score': 10, 'max-score': 20 }), /^Warning: KEEP can't be reached\. .* from 10 to 20,/m);
+    await rm(join(cwd, 'trialfuse.json'));
+    assert.doesNotMatch(init({ ...BASE, 'min-score': -10, 'max-score': 10 }), /Warning/);
   });
 });
 

@@ -446,6 +446,11 @@ export function decisionDisplay(report, state) {
 
 export function formatCheck(report, state) {
   const display = decisionDisplay(report, state);
+  // The stored reason keeps its old words; the screen must not offer what extend refuses.
+  if (state.version === 1 && v1FollowUp(state.contract) === 'none') {
+    display.reason = display.reason.replace(/ One finite follow-up is allowed via trialfuse extend\.$/,
+      ' No follow-up is possible, because the frozen extension adds nothing.');
+  }
   const lines = [`Question: ${report.contract.question}`, report.verdict, display.reason];
   lines.push(`Budget: ${report.budget}`);
   lines.push(`Budget growth: ${report.growth}`);
@@ -473,6 +478,13 @@ export function keepLineNote(report, state) {
   return `Borderline: a gain of ${state.contract.minGain} is exactly the minimum for KEEP. Any smaller gain would not be KEEP, so have someone else score it too before relying on it.`;
 }
 
+// A v1 extend has to change something. Without a deadline it can always set one for
+// today, which adds 0 days.
+function v1FollowUp(c) {
+  if (c.maxExtendDays > 0 || c.maxExtendUsd > 0 || (c.maxHours != null && c.maxExtendHours > 0)) return 'room';
+  return c.deadline ? 'none' : 'today';
+}
+
 // What the frozen numbers will do, in words, for init. The rules themselves are in
 // classifyScore and classifyV2Trial; keep this text in step with them.
 export function explainContract({ version, contract: c }) {
@@ -488,13 +500,13 @@ export function explainContract({ version, contract: c }) {
     overhead: 'overhead above the limit, whatever the gain.',
     either: `${small}, or overhead above the limit.`,
   }[v2 ? c.dropMode : 'both'];
-  // A v1 follow-up has to change something; v2 can also use what is left. Without a
-  // deadline, v1 can always set one for today, which adds 0 days.
-  const canExtend = !c.deadline || c.maxExtendDays > 0 || c.maxExtendUsd > 0 || (c.maxHours != null && c.maxExtendHours > 0);
   const other = v2
-    ? (c.followUp === 'none' ? 'PARK.' : 'one follow-up if eligible and the budget or its frozen extension has room, otherwise PARK.')
-    : canExtend ? 'one follow-up. It is DROP if that is not KEEP, or if the budget is exceeded first.'
-      : 'no follow-up, because the frozen extension adds nothing. It is DROP once the budget is exceeded.';
+    ? (c.followUp === 'none' ? 'PARK.' : 'one follow-up if eligible, when the budget or its frozen extension has room and extend is run before a limit is passed. Otherwise PARK.')
+    : {
+      room: 'one follow-up. It is DROP if that is not KEEP, or if the budget is exceeded first.',
+      today: 'one follow-up, only by running extend --deadline with that day\'s date and finishing the same day. It is DROP if that is not KEEP, or if the budget is exceeded first.',
+      none: 'no follow-up, because the frozen extension adds nothing. It is DROP once the budget is exceeded.',
+    }[v1FollowUp(c)];
   let limit = `${c.requireCost || c.maxTrialUsd != null ? 'time and cost' : 'time (and cost, if recorded)'} at most ${c.maxOverhead}x the baseline`;
   if (c.maxTrialTime != null) limit += `; time also at most ${c.maxTrialTime}, the only time limit if the baseline time is 0`;
   if (c.maxTrialUsd != null) limit += `; cost also at most $${c.maxTrialUsd}, the only cost limit if the baseline cost is $0`;
