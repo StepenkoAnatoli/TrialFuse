@@ -94,6 +94,14 @@ describe('a result is recorded only when it can count', () => {
     assert.equal(plain(trial(90)).status, 4);
     check(v2 ? 'PARK' : 'DROP');
   });
+  it('refuses a v1 extension that leaves no hours for the follow-up', async () => {
+    ok([...V1, '--max-hours', '1', '--deadline', day(20)]);
+    ok(['log', '1h']); ok(score(80)); check('INCONCLUSIVE');
+    await refused(['extend', '--reason', 'r', '--days', '2'], /All hours are used.*Add --hours/);
+    ok(['extend', '--reason', 'r', '--days', '2', '--hours', '1']);
+    ok(['log', '20m']);
+    assert.match(ok(score(90)), /Decision: KEEP/);
+  });
   it('requires time before a failed calibration can consume either attempt', async () => {
     const failed = ['calibrate', '--status', 'fail', '--note', 'control disagreed'];
     ok(set(V2, '--max-usd', '1'));

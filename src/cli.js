@@ -779,6 +779,10 @@ async function cmdExtend(flags, io) {
       if (contract.deadline && daysBetweenSafe(contract.deadline, extra.deadline) < 0) throw new Error('Extension cannot shorten the deadline.');
       if (hasText(flags.deadline)) parseNewDeadline(flags.deadline);
       if (!contract.deadline && hasText(flags.deadline)) extra.days = daysBetweenSafe(todayISO(), extra.deadline);
+      // A follow-up needs new time, so without new hours here it could only end over the limit.
+      if (exhaustedCaps(state).includes('hours') && !extra.hours) {
+        throw new Error('All hours are used, and a follow-up needs time. Add --hours.');
+      }
     }
     if (state.version === 2) {
       if ((!contract.deadline && (flags.days !== undefined || flags.deadline !== undefined)) ||
