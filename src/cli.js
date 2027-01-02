@@ -555,6 +555,9 @@ function refuseAmbiguousHours(text, minutes, state) {
 // Enforce this on new attempts only, not when reading historical decisions.
 function requireAttemptTime(state, spent) {
   const previous = state.results.at(-1);
+  // Before 0.3.0, v1 could be extended without hours although none were left.
+  // New time would end such a follow-up over the limit, so it is taken without.
+  if (state.version === 1 && state.extension && !state.extension.hours && exhaustedCaps(state).includes('hours')) return;
   const priorMinutes = previous ? minutesFromStored(previous.spendHours, 'previous trial hours') : 0;
   if (spent.minutes <= priorMinutes) {
     const reason = previous ? 'No new time is logged for this follow-up.' : 'No time is logged yet.';
@@ -782,6 +785,10 @@ async function cmdExtend(flags, io) {
       if (contract.deadline && daysBetweenSafe(contract.deadline, extra.deadline) < 0) throw new Error('Extension cannot shorten the deadline.');
       if (hasText(flags.deadline)) parseNewDeadline(flags.deadline);
       if (!contract.deadline && hasText(flags.deadline)) extra.days = daysBetweenSafe(todayISO(), extra.deadline);
+      // A follow-up needs new time, so without new hours here it could only end over the limit.
+      if (exhaustedCaps(state).includes('hours') && !extra.hours) {
+        throw new Error('All hours are used, and a follow-up needs time. Add --hours.');
+      }
     }
     if (state.version === 2) {
       if ((!contract.deadline && (flags.days !== undefined || flags.deadline !== undefined)) ||

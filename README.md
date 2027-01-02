@@ -21,12 +21,12 @@ Requires Node.js 20 or newer. The published package is [trialfuse on npm](https:
 npm install -g trialfuse
 trialfuse help
 
-# To use the current repository version, including the newer field-use fixes:
+# Or install the current repository version:
 npm install -g github:StepenkoAnatoli/TrialFuse
 trialfuse init --version 2
 ```
 
-Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. Published version 0.2.1 includes the minute-input and interactive-init improvements described below. The current repository version includes additional field-use fixes, including the per-attempt time guard; those are not yet a new npm release. If you are using 0.2.0, update with `npm install -g trialfuse@0.2.1`.
+Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. Version 0.3.0 includes the field-use fixes described below, and refuses a result until time is logged for that attempt. Existing `trialfuse.json` files keep working. To update, run `npm install -g trialfuse@0.3.0`.
 
 ## What real use taught us
 
@@ -68,7 +68,7 @@ node bin/trialfuse.js init --version 2 \
   --follow-up "Resolve the named evidence uncertainty only" \
   --drop-if "Independently documented unacceptable operational harm" \
   --reopen-when "Real new evidence or a materially different use case" \
-  --next-investment "One additional hour and $0"
+  --next-investment 'One additional hour and $0'
 
 # Illustrative local files; in an actual run retain real evidence, not invented logs.
 # calibration.txt and trial.txt must exist before these commands.
@@ -117,7 +117,7 @@ When using `--evidence`, the hash covers only the selected file, not files or UR
 
 ### Recording evidence and limits on this branch
 
-Keep evidence separate from the active contract and lock. Use the exact filename, including any leading spaces. V2 dates a result after verifying its evidence and calibration, so finish verification before the UTC deadline. Enter budgets like `20m` and log once for each measured interval. Retain exact seconds separately when a trial lasts less than a minute. Exposure and extension days must be whole numbers. Use `log 0m --usd 0.11` for a separate positive charge. If you have reached the v2 cap, stop new work and log outstanding expenses before closing the decision. If a total cannot be stored exactly, park the trial and reconcile it separately. Check the receipt if a process stops before acknowledging a write, since retrying an already saved log can count it twice.
+Keep evidence separate from the active contract and lock. Use the exact filename, including any leading spaces. V2 dates a result after verifying its evidence and calibration, so finish verification before the UTC deadline. Enter budgets like `20m` and log once for each measured interval. Retain exact seconds separately when a trial lasts less than a minute. Exposure and extension days must be whole numbers. Use `log 0m --usd 0.11` for a separate positive charge. If you have reached the v2 cap, stop new work and log all outstanding expenses together, in one `log`, before closing the decision. If a total cannot be stored exactly, park the trial and reconcile it separately. Check the receipt if a process stops before acknowledging a write, since retrying an already saved log can count it twice.
 
 ### Contracts in git
 
@@ -214,7 +214,7 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 ## What stays manual in v1
 
 - You decide whether the written drop-if condition happened, then record `result fail`.
-- You log hours and money yourself. On the repository version, each new result (including a follow-up) requires additional logged time; record all actual time and incurred expenses before deciding. Historical records remain readable.
+- You log hours and money yourself. Since 0.3.0, each new result (including a follow-up) requires additional logged time, except when an earlier version extended a contract that had no hours left; record all actual time and incurred expenses before deciding. Historical records remain readable.
 - You choose whether to attach an evidence file. If you do, a changed or missing file cannot prove KEEP, unless `check` has already saved it; then the decision stays, with a warning.
 - A local SHA-256 detects later edits to the frozen contract. It is not a tamper-proof commitment: someone who can rewrite the file can also rewrite the hash.
 - v1 re-derives the saved verdict on every `check`, but not the saved reason text: an edited reason is printed as it stands. v2 refuses it.
