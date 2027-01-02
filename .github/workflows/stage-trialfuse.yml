@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 32841a872217f7528d6bd25cc42cdcfc4b69bcb1
+          ref: 032ccd622676f3320fa1cdea8e105556c4dcff84
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -22,7 +22,7 @@ jobs:
       - run: bash .github/installed-smoke.sh
       - run: |
           npm pack --ignore-scripts
-          echo '25f095c325113cb6518eb6b8a30af059214e466c56dc51b754692545861b12a2  trialfuse-0.3.0.tgz' | sha256sum --check
+          echo '4703946a4d78bb33b12967f1477c31401909221b05c6eec42c5cf935df707e45  trialfuse-0.3.0.tgz' | sha256sum --check
       - name: Stage for approval on npmjs.com
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
