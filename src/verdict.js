@@ -505,7 +505,7 @@ export function explainContract({ version, contract: c }) {
     `  Anything else: ${other}`,
     `  Overhead limit: ${limit}.`,
     v2 ? `  A score counts only if recorded as valid, after a passed calibration, with the thing used, at least ${c.minExposure} completed${c.requireEvidence ? ', evidence attached' : ''} and the budget not exceeded.`
-      : '  A score counts only with the thing used and the budget not exceeded. For KEEP, an evidence file must also be unchanged when check saves the decision.',
+      : '  A score counts only with the thing used and the budget not exceeded. If you attach an evidence file, KEEP also needs it unchanged when check saves the decision.',
   ];
   // Only v1 can freeze a gain that doesn't fit the scale; v2 refuses it.
   if (minGain > max - min) {

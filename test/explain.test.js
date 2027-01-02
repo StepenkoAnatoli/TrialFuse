@@ -81,8 +81,8 @@ describe('init says what its numbers will do', () => {
     ok('log', '1m');
     assert.match(run('result', 'fail', '--note', 'harm', ...VALID).stderr, /hard stop requires evidence/);
   });
-  it('says that a v1 KEEP needs its evidence unchanged at check', async () => {
-    assert.match(init(BASE), /For KEEP, an evidence file must also be unchanged when check saves the decision\./);
+  it('says that a v1 KEEP needs any attached evidence unchanged at check', async () => {
+    assert.match(init(BASE), /If you attach an evidence file, KEEP also needs it unchanged when check saves the decision\./);
     ok('log', '1m');
     await writeFile(join(cwd, 'ev.txt'), 'a');
     assert.match(ok(...score(70, 85), '--evidence', 'ev.txt'), /^Decision: KEEP/m);
