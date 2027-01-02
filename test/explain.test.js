@@ -15,8 +15,11 @@ const V2 = { ...BASE, version: 2, scope: 's', 'baseline-method': 'b', 'validity-
   'min-exposure': 10, 'require-evidence': 'no', 'follow-up': 'f', 'reopen-when': 'r', 'next-investment': 'n' };
 
 let cwd;
-beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'trialfuse-explain-')); });
-afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
+// Called inside each describe: Node 20.0.0 runs file-level hooks only once.
+function freshFolder() {
+  beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), 'trialfuse-explain-')); });
+  afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
+}
 const run = (...args) => spawnSync(process.execPath, [BIN, ...args.map(String)], { cwd, encoding: 'utf8' });
 const ok = (...args) => { const r = run(...args); assert.equal(r.status, 0, r.stdout + r.stderr); return r.stdout; };
 const init = (fields) => ok('init', ...Object.entries(fields).map(([k, v]) => `--${k}=${v}`));
@@ -27,6 +30,7 @@ const VALID = ['--validity', 'valid', '--validity-reason', 'ok', '--assigned', 1
 const ready = (fields) => { init(fields); ok('log', '1m'); if (fields.version === 2) ok('calibrate', '--status', 'pass', '--note', 'n'); };
 
 describe('init says what its numbers will do', () => {
+  freshFolder();
   it('explains a v2 contract with the default DROP mode', () => {
     const out = init({ ...V2, 'require-evidence': 'yes' });
     assert.ok(out.endsWith([
@@ -87,6 +91,7 @@ describe('init says what its numbers will do', () => {
 });
 
 describe('a KEEP exactly on the line', () => {
+  freshFolder();
   const NOTE = /^Borderline: a gain of 15 is exactly the minimum for KEEP\./m;
   for (const fields of [BASE, V2]) {
     const v2 = fields.version === 2;
