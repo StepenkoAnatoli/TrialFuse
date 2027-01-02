@@ -94,6 +94,28 @@ describe('a result is recorded only when it can count', () => {
     assert.equal(plain(trial(90)).status, 4);
     check(v2 ? 'PARK' : 'DROP');
   });
+  it('refuses a v1 extension that leaves no hours for the follow-up', async () => {
+    ok([...V1, '--max-hours', '1', '--deadline', day(20)]);
+    ok(['log', '1h']); ok(score(80)); check('INCONCLUSIVE');
+    await refused(['extend', '--reason', 'r', '--days', '2'], /All hours are used.*Add --hours/);
+    ok(['extend', '--reason', 'r', '--days', '2', '--hours', '1']);
+    ok(['log', '20m']);
+    assert.match(ok(score(90)), /Decision: KEEP/);
+  });
+  it('finishes a v1 follow-up that an older version extended without hours', async () => {
+    const extended = async (spent) => {
+      ok([...V1, '--max-hours', '1', '--deadline', day(20)]);
+      ok(['log', spent]); ok(score(80)); ok(['extend', '--reason', 'r', '--days', '2', '--hours', '1']);
+      const s = JSON.parse(await file()); s.extension.hours = 0; // as 0.2.1 wrote it
+      await writeFile(join(cwd, 'trialfuse.json'), `${JSON.stringify(s, null, 2)}\n`);
+    };
+    await extended('1h');
+    assert.match(ok(score(90)), /Decision: KEEP.*1 hours/);
+    check('KEEP');
+    await rm(join(cwd, 'trialfuse.json'));
+    await extended('59m'); // a minute is left, so the time has to be logged
+    await refused(score(90), /No new time is logged/);
+  });
   it('requires time before a failed calibration can consume either attempt', async () => {
     const failed = ['calibrate', '--status', 'fail', '--note', 'control disagreed'];
     ok(set(V2, '--max-usd', '1'));

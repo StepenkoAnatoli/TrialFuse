@@ -435,14 +435,14 @@ describe('validity-first v2 CLI', () => {
   });
 
   it('v2 deadline boundary is UTC independent of the checking timezone', async () => {
-    ok(cwd, [...INIT, '--deadline', '2027-01-01']);
+    ok(cwd, [...INIT, '--deadline', '2099-12-31']);
     const frozen = await state(cwd);
     const originalTZ = process.env.TZ;
     try {
       for (const tz of ['Pacific/Kiritimati', 'Pacific/Honolulu']) {
         process.env.TZ = tz;
-        assert.deepEqual(budgetOverrun(frozen, new Date('2027-01-01T23:59:59Z')), []);
-        assert.match(budgetOverrun(frozen, new Date('2027-01-02T00:00:00Z'))[0], /deadline/);
+        assert.deepEqual(budgetOverrun(frozen, new Date('2099-12-31T23:59:59Z')), []);
+        assert.match(budgetOverrun(frozen, new Date('2100-01-01T00:00:00Z'))[0], /deadline/);
       }
     } finally {
       if (originalTZ === undefined) delete process.env.TZ; else process.env.TZ = originalTZ;
