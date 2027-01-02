@@ -554,6 +554,9 @@ function refuseAmbiguousHours(text, minutes, state) {
 // Enforce this on new attempts only, not when reading historical decisions.
 function requireAttemptTime(state, spent) {
   const previous = state.results.at(-1);
+  // Before 0.3.0, v1 could be extended without hours although none were left.
+  // New time would end such a follow-up over the limit, so it is taken without.
+  if (state.version === 1 && state.extension && !state.extension.hours && exhaustedCaps(state).includes('hours')) return;
   const priorMinutes = previous ? minutesFromStored(previous.spendHours, 'previous trial hours') : 0;
   if (spent.minutes <= priorMinutes) {
     const reason = previous ? 'No new time is logged for this follow-up.' : 'No time is logged yet.';

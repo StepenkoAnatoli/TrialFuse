@@ -26,7 +26,7 @@ npm install -g github:StepenkoAnatoli/TrialFuse
 trialfuse init --version 2
 ```
 
-Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. Version 0.3.0 includes the field-use fixes described below, and refuses a result until time is logged for that attempt. Existing `trialfuse.json` files keep working, with one exception: a v1 contract that used all its hours and was already extended without more hours cannot record its follow-up. Finish it with 0.2.1. To update, run `npm install -g trialfuse@0.3.0`.
+Run from the project directory. The CLI creates a local `trialfuse.json`; no API key, AI, or hosted service is required. Version 0.3.0 includes the field-use fixes described below, and refuses a result until time is logged for that attempt. Existing `trialfuse.json` files keep working. To update, run `npm install -g trialfuse@0.3.0`.
 
 ## What real use taught us
 
@@ -208,7 +208,7 @@ A KEEP or DROP reached in time stays that verdict when checked later.
 ## What stays manual in v1
 
 - You decide whether the written drop-if condition happened, then record `result fail`.
-- You log hours and money yourself. Since 0.3.0, each new result (including a follow-up) requires additional logged time; record all actual time and incurred expenses before deciding. Historical records remain readable.
+- You log hours and money yourself. Since 0.3.0, each new result (including a follow-up) requires additional logged time, except when an earlier version extended a contract that had no hours left; record all actual time and incurred expenses before deciding. Historical records remain readable.
 - You choose whether to attach an evidence file. If you do, a changed or missing file cannot prove KEEP, unless `check` has already saved it; then the decision stays, with a warning.
 - A local SHA-256 detects later edits to the frozen contract. It is not a tamper-proof commitment: someone who can rewrite the file can also rewrite the hash.
 - v1 re-derives the saved verdict on every `check`, but not the saved reason text: an edited reason is printed as it stands. v2 refuses it.
