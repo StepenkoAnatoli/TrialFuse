@@ -1,6 +1,6 @@
 // init explains its own numbers, and a KEEP exactly on the line says so (docs/DECISIONS.md, item 16).
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,10 +37,10 @@ describe('init says what its numbers will do', () => {
       'Drop if: harm',
       'What a scored trial will take:',
       '  KEEP: a gain of 15 or more, with overhead within the limit.',
-      '  DROP: a gain of 5 or less together with overhead above the limit. A small gain alone is not enough. The drop condition above also means DROP.',
-      '  Anything else: one follow-up if eligible and the budget has room, otherwise PARK.',
+      '  DROP: a gain of 5 or less together with overhead above the limit. A small gain alone is not enough. The drop condition above also means DROP, with an evidence file that shows it.',
+      '  Anything else: one follow-up if eligible and the budget or its frozen extension has room, otherwise PARK.',
       '  Overhead limit: time (and cost, if recorded) at most 1.5x the baseline.',
-      '  A score counts only after a passed calibration, with the thing used, at least 10 completed, evidence attached and the budget not exceeded.',
+      '  A score counts only if recorded as valid, after a passed calibration, with the thing used, at least 10 completed, evidence attached and the budget not exceeded.',
       '  Baseline score: at most 85. Above that there is no room for the gain, and the score does not count.',
       '',
     ].join('\n')), out);
@@ -61,10 +61,33 @@ describe('init says what its numbers will do', () => {
   });
   it('explains a v1 contract, and that no follow-up is possible when the extension is zero', async () => {
     assert.match(line(init(BASE), 'Anything else:'), /one follow-up\. It is DROP if that is not KEEP/);
-    await rm(join(cwd, 'trialfuse.json'));
-    assert.match(line(init({ ...BASE, 'max-extend-hours': 0 }), 'Anything else:'), /no follow-up.*DROP once the budget is exceeded/);
+    const again = async (fields) => { await rm(join(cwd, 'trialfuse.json')); return line(init(fields), 'Anything else:'); };
+    const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const fixed = { ...BASE, 'max-extend-hours': 0, deadline: day(5) };
+    assert.match(await again(fixed), /no follow-up.*DROP once the budget is exceeded/);
     ok('log', '1m'); ok(...score(70, 80));
-    assert.equal(run('extend', '--reason', 'r').status, 4);
+    for (const extra of [[], ['--days', 1], ['--hours', '1m'], ['--usd', 1], ['--deadline', day(5)], ['--deadline', day(6)]]) {
+      assert.equal(run('extend', '--reason', 'r', ...extra).status, 4, extra.join(' '));
+    }
+    // Without a deadline, v1 accepts one that adds 0 days, so a follow-up is possible.
+    const { deadline, ...open } = fixed;
+    assert.match(await again(open), /one follow-up\./);
+    ok('log', '1m'); ok(...score(70, 80));
+    const local = new Date(); // v1 counts the local day
+    ok('extend', '--reason', 'r', '--deadline', [local.getFullYear(), local.getMonth() + 1, local.getDate()].map((n) => String(n).padStart(2, '0')).join('-'));
+  });
+  it('asks a v2 drop condition for an evidence file, as result fail then does', () => {
+    assert.match(line(init({ ...V2, 'require-evidence': 'no' }), 'DROP:'), /with an evidence file that shows it\.$/);
+    ok('log', '1m');
+    assert.match(run('result', 'fail', '--note', 'harm', ...VALID).stderr, /hard stop requires evidence/);
+  });
+  it('says that a v1 KEEP needs its evidence unchanged at check', async () => {
+    assert.match(init(BASE), /For KEEP, an evidence file must also be unchanged when check saves the decision\./);
+    ok('log', '1m');
+    await writeFile(join(cwd, 'ev.txt'), 'a');
+    assert.match(ok(...score(70, 85), '--evidence', 'ev.txt'), /^Decision: KEEP/m);
+    await writeFile(join(cwd, 'ev.txt'), 'b');
+    assert.equal(run('check').status, 3);
   });
   it('names the baseline score from which KEEP is out of reach, as the result then does', async () => {
     for (const [fields, last, beyond, text] of [

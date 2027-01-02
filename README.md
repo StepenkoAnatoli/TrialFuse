@@ -129,7 +129,7 @@ In scripts, read the verdict word as well as the exit code: a failed `npx` also 
 
 `init` ends with what the frozen numbers will do: the gain KEEP and DROP each take, what happens in between, the overhead limit, and the highest (or lowest) baseline score that still leaves room for a KEEP. Read it before you spend anything. A v1 contract whose minimum gain doesn't fit the score range is still written, with a warning that KEEP can't be reached; v2 refuses it.
 
-When a KEEP has exactly the minimum gain, `result` and `check` add a line that starts with `Borderline:`. It asks for a second scorer and changes nothing else: the verdict, exit code, saved file and receipt stay as they are. On a yes/no score every KEEP is borderline, because one step is the whole scale.
+When a KEEP has exactly the minimum gain, `result` and `check` add a line that starts with `Borderline:`. It asks for a second scorer and changes nothing else: the verdict, exit code, saved file and receipt stay as they are. With a yes/no score and a minimum gain of 1, every KEEP is borderline, because one step is the whole scale. No such line doesn't mean that the score is settled: only an exact match is marked.
 
 ### Reading exact guardrails
 

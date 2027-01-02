@@ -488,10 +488,11 @@ export function explainContract({ version, contract: c }) {
     overhead: 'overhead above the limit, whatever the gain.',
     either: `${small}, or overhead above the limit.`,
   }[v2 ? c.dropMode : 'both'];
-  // A v1 follow-up has to add something; v2 can also use what is left.
-  const canExtend = c.maxExtendDays > 0 || c.maxExtendUsd > 0 || (c.maxHours != null && c.maxExtendHours > 0);
+  // A v1 follow-up has to change something; v2 can also use what is left. Without a
+  // deadline, v1 can always set one for today, which adds 0 days.
+  const canExtend = !c.deadline || c.maxExtendDays > 0 || c.maxExtendUsd > 0 || (c.maxHours != null && c.maxExtendHours > 0);
   const other = v2
-    ? (c.followUp === 'none' ? 'PARK.' : 'one follow-up if eligible and the budget has room, otherwise PARK.')
+    ? (c.followUp === 'none' ? 'PARK.' : 'one follow-up if eligible and the budget or its frozen extension has room, otherwise PARK.')
     : canExtend ? 'one follow-up. It is DROP if that is not KEEP, or if the budget is exceeded first.'
       : 'no follow-up, because the frozen extension adds nothing. It is DROP once the budget is exceeded.';
   let limit = `${c.requireCost || c.maxTrialUsd != null ? 'time and cost' : 'time (and cost, if recorded)'} at most ${c.maxOverhead}x the baseline`;
@@ -500,11 +501,11 @@ export function explainContract({ version, contract: c }) {
   const lines = [
     'What a scored trial will take:',
     `  KEEP: a gain of ${c.minGain} or more${lower ? ' (the score going down)' : ''}, with overhead within the limit.`,
-    `  DROP: ${drop} The drop condition above also means DROP.`,
+    `  DROP: ${drop} The drop condition above also means DROP${v2 ? ', with an evidence file that shows it' : ''}.`,
     `  Anything else: ${other}`,
     `  Overhead limit: ${limit}.`,
-    v2 ? `  A score counts only after a passed calibration, with the thing used, at least ${c.minExposure} completed${c.requireEvidence ? ', evidence attached' : ''} and the budget not exceeded.`
-      : '  A score counts only with the thing used and the budget not exceeded.',
+    v2 ? `  A score counts only if recorded as valid, after a passed calibration, with the thing used, at least ${c.minExposure} completed${c.requireEvidence ? ', evidence attached' : ''} and the budget not exceeded.`
+      : '  A score counts only with the thing used and the budget not exceeded. For KEEP, an evidence file must also be unchanged when check saves the decision.',
   ];
   // Only v1 can freeze a gain that doesn't fit the scale; v2 refuses it.
   if (minGain > max - min) {
